@@ -51,19 +51,9 @@ CFDictionaryRef CGRectCreateDictionaryRepresentation(CGRect rect)
 }
 #endif
 
-// Preserve real Clang availability annotations for exactly the one/two-
- // platform form used by the measured plugin, not an empty compatibility macro.
-#ifndef API_AVAILABLE
-#define IOSPC_AVAILABLE_ONE_1(platform, version) __attribute__((availability(platform, introduced=version)))
-#define IOSPC_AVAILABLE_IOS(version) IOSPC_AVAILABLE_ONE_1(ios, version)
-#define IOSPC_AVAILABLE_MACOSX(version) IOSPC_AVAILABLE_ONE_1(macos, version)
-#define IOSPC_AVAILABLE_ios(version) IOSPC_AVAILABLE_IOS(version)
-#define IOSPC_AVAILABLE_macosx(version) IOSPC_AVAILABLE_MACOSX(version)
-#define IOSPC_AVAILABLE_macos(version) IOSPC_AVAILABLE_MACOSX(version)
-#define IOSPC_AVAILABLE_EXPAND(arg) IOSPC_AVAILABLE_##arg
-#define IOSPC_AVAILABLE_1(a) IOSPC_AVAILABLE_EXPAND(a)
-#define IOSPC_AVAILABLE_2(a,b) IOSPC_AVAILABLE_EXPAND(a) IOSPC_AVAILABLE_EXPAND(b)
-#define IOSPC_AVAILABLE_SELECT(_1,_2,NAME,...) NAME
-#define API_AVAILABLE(...) IOSPC_AVAILABLE_SELECT(__VA_ARGS__,IOSPC_AVAILABLE_2,IOSPC_AVAILABLE_1)(__VA_ARGS__)
+// The pinned public isim Availability.h supports macos(...) but not the
+// legacy Apple macosx(...) spelling. Preserve its genuine Clang attribute.
+#if defined(__ISIM_AV_I_macos) && !defined(__ISIM_AV_I_macosx)
+#define __ISIM_AV_I_macosx(v) __ISIM_AV_I_macos(v)
 #endif
 #endif
