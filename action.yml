@@ -76,6 +76,7 @@ runs:
         CHECK_TARGET_ARCH: ${{ inputs.target-architecture }}
         CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
+        CHECK_CXX_FLUTTER_GN_HEADERS: ${{ inputs.cxx-flutter-gn-headers }}
       run: python3 -u "$ACTION_DIR/scripts/setup.py"
     - name: Compile selected sources and verify device Mach-O
       id: compile
