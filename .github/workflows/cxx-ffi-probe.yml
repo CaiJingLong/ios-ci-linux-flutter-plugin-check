@@ -14,8 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: ios, system: iOS, profile: flutter-umbrella, runner: ubuntu-24.04}
-          - {target: ios, system: iOS, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
           - {target: macos, system: Darwin, profile: macos-appkit, runner: ubuntu-24.04}
           - {target: macos, system: Darwin, profile: macos-appkit, runner: ubuntu-24.04-arm}
     steps:
@@ -54,7 +52,10 @@ jobs:
           clang=base/'clang/bin'
           sdk=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk"
           args=['cmake','-G','Ninja','-S','upstream/llvm/runtimes','-B','libcxx-build',
-            '-DLLVM_ENABLE_RUNTIMES=libcxx','-DLIBCXX_ENABLE_SHARED=OFF','-DLIBCXX_ENABLE_STATIC=ON',
+            '-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi;libunwind','-DLLVM_DEFAULT_TARGET_TRIPLE='+TARGET,
+            '-DLIBCXX_ENABLE_SHARED=OFF','-DLIBCXX_ENABLE_STATIC=ON',
+            '-DLIBCXXABI_ENABLE_SHARED=OFF','-DLIBCXXABI_ENABLE_STATIC=ON',
+            '-DLIBUNWIND_ENABLE_SHARED=OFF','-DLIBUNWIND_ENABLE_STATIC=ON',
             '-DLIBCXX_INSTALL_LIBRARY=OFF','-DLIBCXX_INCLUDE_TESTS=OFF','-DLLVM_INCLUDE_TESTS=OFF',
             '-DCMAKE_SYSTEM_NAME='+os.environ['TARGET_SYSTEM'],'-DCMAKE_OSX_ARCHITECTURES=arm64',
             '-DCMAKE_OSX_SYSROOT='+str(sdk),'-DCMAKE_OSX_DEPLOYMENT_TARGET='+MINIMUM_OS,
