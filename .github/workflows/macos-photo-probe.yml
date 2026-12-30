@@ -1,7 +1,7 @@
 name: Focused macOS PhotosUI and AVAsset split declaration checks
 on:
   push:
-    paths: ['.github/workflows/macos-photo-probe.yml']
+    paths: ['.github/workflows/macos-photo-probe.yml', 'compat/macos-appkit/AVFoundation/AVAsset.h', 'compat/macos-appkit/PhotosUI/PhotosUI.h']
   workflow_dispatch:
 permissions:
   contents: read
