@@ -12,21 +12,28 @@ TARGET_PLATFORM = os.environ.get("CHECK_PLATFORM", "ios")
 if TARGET_PLATFORM not in ("ios", "macos"):
     raise ValueError("target-platform must be ios or macos")
 IS_MACOS = TARGET_PLATFORM == "macos"
-DEFAULT_DEPLOYMENT_TARGET = "11.0" if IS_MACOS else "15.0"
+TARGET_ARCH = os.environ.get("CHECK_TARGET_ARCH", "arm64")
+if TARGET_ARCH not in ("arm64", "x86_64"):
+    raise ValueError("target-architecture must be arm64 or x86_64")
+if not IS_MACOS and TARGET_ARCH != "arm64":
+    raise ValueError("iOS device target requires arm64 (no simulator target)")
+IS_INTEL = TARGET_ARCH == "x86_64"
+DEFAULT_DEPLOYMENT_TARGET = ("10.15" if IS_INTEL else "11.0") if IS_MACOS else "15.0"
 DEPLOYMENT_TARGET = os.environ.get("CHECK_DEPLOYMENT_TARGET", "") or DEFAULT_DEPLOYMENT_TARGET
 # Canonical version only: no shell fragments, leading zeros, whitespace, patches
 # or impossible ARM64 macOS deployment versions. This is an experimental
 # compiler target range, not a list of supported SDK or OS releases.
-if not re.fullmatch(r"(?:[1-9][0-9])\.(?:[0-9])", DEPLOYMENT_TARGET):
+if not re.fullmatch(r"(?:[1-9][0-9])\.(?:0|[1-9][0-9]?)", DEPLOYMENT_TARGET):
     raise ValueError("deployment-target must use canonical major.minor (e.g. 13.0)")
 major, minor = map(int, DEPLOYMENT_TARGET.split("."))
-if IS_MACOS and DEPLOYMENT_TARGET != "11.0":
-    raise ValueError("ARM64 macOS deployment target is fixed at 11.0")
-if not IS_MACOS and not (13 <= major <= 27):
+if IS_MACOS and DEPLOYMENT_TARGET != DEFAULT_DEPLOYMENT_TARGET:
+    raise ValueError("Experimental macOS target requires " + TARGET_ARCH + " deployment " + DEFAULT_DEPLOYMENT_TARGET)
+if not IS_MACOS and not (13 <= major <= 27 and 0 <= minor <= 9):
     raise ValueError("experimental iOS deployment target must be between 13.0 and 27.9")
-TARGET = "arm64-apple-" + ("macos" if IS_MACOS else "ios") + DEPLOYMENT_TARGET
+TARGET = TARGET_ARCH + "-apple-" + ("macos" if IS_MACOS else "ios") + DEPLOYMENT_TARGET
 PLATFORM_LABEL = "macOS" if IS_MACOS else "iOS"
 MACHO_PLATFORM = 1 if IS_MACOS else 2
+MACHO_CPU = 0x01000007 if IS_INTEL else 0x0100000c
 MINIMUM_OS = DEPLOYMENT_TARGET + ".0"
 MACHO_MINIMUM_OS = (major << 16) | (minor << 8)
 FLUTTER_FRAMEWORK = "FlutterMacOS" if IS_MACOS else "Flutter"
@@ -34,7 +41,7 @@ TARGET_MACROS = {
     "TARGET_OS_MAC": 1, "TARGET_OS_IPHONE": 0 if IS_MACOS else 1,
     "TARGET_OS_IOS": 0 if IS_MACOS else 1, "TARGET_OS_OSX": 1 if IS_MACOS else 0,
     "TARGET_OS_SIMULATOR": 0, "TARGET_IPHONE_SIMULATOR": 0,
-    "TARGET_CPU_ARM64": 1, "TARGET_CPU_X86_64": 0, "TARGET_OS_ISIM": 0,
+    "TARGET_CPU_ARM64": 0 if IS_INTEL else 1, "TARGET_CPU_X86_64": 1 if IS_INTEL else 0, "TARGET_OS_ISIM": 0,
 }
 # The upstream compatibility SDK is iOS-origin, NOT an Apple macOS SDK.
 # Only known shared framework headers are extracted into its macOS target view.
@@ -87,6 +94,8 @@ def layout():
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
     base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v5-" + sha[:12] + "-" + ISIM_SHA[:12])
+    if IS_INTEL:
+        base = base.with_name(base.name + "-x86_64-min" + DEPLOYMENT_TARGET)
     if DEPLOYMENT_TARGET != DEFAULT_DEPLOYMENT_TARGET:
         base = base.with_name(base.name + "-min" + DEPLOYMENT_TARGET)
     return base, arch, sha
