@@ -1,4 +1,4 @@
-name: Focused original iOS local auth implementation and Swift import attribute
+name: Focused original iOS local auth with shared public Swift import attribute
 on:
   push:
     paths: ['.github/workflows/historical-ios-local-auth-followup.yml']
