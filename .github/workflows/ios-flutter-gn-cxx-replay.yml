@@ -1,0 +1,191 @@
+name: Replay verified public Flutter GN header stage with original assertion header
+on:
+  push:
+    paths: ['.github/workflows/ios-flutter-gn-cxx-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      archive-sha: ${{ steps.package.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Reuse exact public header-only archive and complete the genuine tracked config directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --silent --show-error --location --max-time 120 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/artifacts/18234033043/zip -o prior-public-headers.zip
+          echo 'b6d6cbf377ad8b418a339502a64f0005fdf271c7eaf7fa51cb83a54eceba5eac  prior-public-headers.zip' | sha256sum -c -
+          unzip -p prior-public-headers.zip gn-cxx-public.tar.gz > prior-public-headers.tar.gz
+          echo 'ea845234b6572a9117b21287b970f971d107b3103620ae890df381edaca185e4  prior-public-headers.tar.gz' | sha256sum -c -
+          tar -xzf prior-public-headers.tar.gz --no-same-owner --no-same-permissions
+          curl --fail --location --show-error --max-time 60 https://raw.githubusercontent.com/flutter/flutter/95122026668d749d712dbdb069255e7385e5029f/engine/src/flutter/build/secondary/flutter/third_party/libcxx/config/__assertion_handler -o gn-cxx-public/config/__assertion_handler
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          root=pathlib.Path('gn-cxx-public')
+          p=root/'manifest.json'; m=json.loads(p.read_text())
+          handler=root/'config/__assertion_handler'
+          data=handler.read_bytes()
+          blob=hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+          assert blob=='e76bd08b6ef8a399f0322e255ac9bf98fe16a134',blob
+          previous={str(q.relative_to(root)):hashlib.sha256(q.read_bytes()).hexdigest() for q in root.rglob('*') if q.is_file() and q not in (p,handler)}
+          assert previous==m['files']
+          m['files']['config/__assertion_handler']=hashlib.sha256(data).hexdigest()
+          m['assertion_handler_git_blob']=blob
+          p.write_text(json.dumps(m,indent=2)+'\n')
+          print("Verified original Flutter assertion header",blob,"all",len(m['files']),"public input files")
+          PY
+      - name: Package exact public inputs for independent consuming jobs
+        id: package
+        run: |
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner -cf - gn-cxx-public | gzip -n > gn-cxx-public.tar.gz
+          sha=$(sha256sum gn-cxx-public.tar.gz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Public header-only archive $sha"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: flutter-gn-public-headers
+          path: gn-cxx-public.tar.gz
+          retention-days: 30
+  consume:
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: flutter-gn-public-headers
+          path: staged
+      - name: Verify exact independent header archive and create original diagnostics
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.archive-sha }}
+        run: |
+          echo "$EXPECTED_SHA  staged/gn-cxx-public.tar.gz" | sha256sum -c -
+          tar -xzf staged/gn-cxx-public.tar.gz --no-same-owner --no-same-permissions -C staged
+          mkdir -p cpp-fixtures
+          cat > cpp-fixtures/valid.cpp <<'EOF'
+          #include <vector>
+          #include <string>
+          #include <atomic>
+          #include <optional>
+          #include <type_traits>
+          static_assert(sizeof(void*)==8);
+          static_assert(_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS==0);
+          static_assert(std::__fl::is_same_v<std::vector<int>,std::__fl::vector<int>>);
+          std::string exercise(std::vector<std::string> values, std::atomic<int>& count) {
+              count.fetch_add(1);
+              values.emplace_back("native");
+              std::optional<std::string> answer=values.front();
+              return answer.value();
+          }
+          EOF
+          cat > cpp-fixtures/invalid.cpp <<'EOF'
+          #include <vector>
+          void invalid(std::vector<int>& v) { v.notARealMember(); }
+          EOF
+      - name: Real iPhoneOS native C++ fixture with private Flutter GN header ABI
+        uses: ./
+        continue-on-error: true
+        with:
+          sources: cpp-fixtures/valid.cpp
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          report-dir: reports/positive
+      - name: Real C++ member negative
+        uses: ./
+        continue-on-error: true
+        with:
+          sources: cpp-fixtures/invalid.cpp
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          report-dir: reports/negative
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: |
+            src
+            ios/include
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Original native FlutterRecorder analyzer and audio filter C++ files
+        uses: ./
+        continue-on-error: true
+        with:
+          sources: |
+            upstream/recorder/src/analyzer.cpp
+            upstream/recorder/src/filters/filters.cpp
+          include-dirs: |
+            upstream/recorder/src
+            upstream/recorder/src/filters
+            upstream/recorder/ios/include
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          report-dir: reports/recorder
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: khoren93/flutter_zxing
+          ref: 3450ea3a8b08b899ed6efc4683f48b930c6a971b
+          sparse-checkout: native
+          path: upstream/zxing
+          persist-credentials: false
+      - name: Original C++20 native ZXing camera frame source
+        uses: ./
+        continue-on-error: true
+        with:
+          sources: upstream/zxing/native/fzx_camera.cpp
+          include-dirs: upstream/zxing/native
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          report-dir: reports/zxing
+      - name: Verify strict real objects and exact private ABI symbol, and retain measured source failures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,subprocess
+          p=pathlib.Path('reports');summary={}
+          for name,expected in [('positive',1),('negative',1),('recorder',2),('zxing',1)]:
+              r=json.loads((p/name/'report.json').read_text())
+              assert r['requested_count']==expected,r
+              assert r['experimental_flutter_gn_cxx_headers']['abi_namespace']=='__fl',r
+              for src in r['sources']:
+                  argv=src['compiler_argv']
+                  assert '-nostdinc++' in argv and '-D_LIBCPP_DISABLE_AVAILABILITY=1' in argv and '-fvisibility=hidden' in argv,argv
+                  if src['status']=='verified':
+                      m=src['macho']
+                      assert m['cpu_type']==0x0100000c and m['platform_number']==2 and m['minimum_os']=='15.0.0',m
+              summary[name]=dict(status=r['status'],verified=r['verified_count'],requested=expected)
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          assert summary['positive']['verified']==1,summary
+          assert summary['negative']['verified']==0,summary
+          assert 'notARealMember' in (p/'negative/001.log').read_text()
+          r=json.loads((p/'positive/report.json').read_text())
+          clang=pathlib.Path(r['sources'][0]['compiler_argv'][0])
+          symbols=subprocess.check_output([str(clang.parent/'llvm-nm'),'-C',str(p/'positive/001.o')],text=True)
+          assert 'std::__fl' in symbols and 'std::__1::' not in symbols,symbols
+          (p/'private-abi-symbols.txt').write_text(symbols)
+          assert summary['recorder']['verified']==2 and summary['zxing']['verified']==1,summary
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: gn-cxx-ios-${{ matrix.runner }}
+          path: |
+            reports
+            staged/gn-cxx-public/manifest.json
+          if-no-files-found: warn
+          retention-days: 14
