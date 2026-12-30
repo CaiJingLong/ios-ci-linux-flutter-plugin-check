@@ -4,6 +4,8 @@
 #include_next <AppKit/NSImage.h>
 #else
 #import <Foundation/Foundation.h>
+// Public CoreImage type used as a pointer by AppKit image consumers.
+@class CIImage;
 // Actual documented public class, selected initializers and TIFFRepresentation property.
 @interface NSImage : NSObject
 - (nullable instancetype)initWithContentsOfFile:(NSString *)fileName;
