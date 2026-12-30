@@ -1,16 +1,20 @@
 name: Linux Flutter Apple native compile subset
-description: Experimental ARM64 iPhoneOS or ARM64/Intel macOS object checks against public compatibility headers, not an Xcode build
+description: Experimental ARM64 iPhoneOS/Simulator or ARM64/Intel macOS object checks against public compatibility headers, not an Xcode build
 inputs:
   target-platform:
     description: Physical target platform (ios or macos); default ios
     required: false
     default: ios
+  target-environment:
+    description: Native (default device or macOS) or simulator (iOS ARM64 only, separately verified compile target)
+    required: false
+    default: "native"
   target-architecture:
     description: Native target CPU arm64 (default) or x86_64 (experimental macOS only)
     required: false
     default: "arm64"
   deployment-target:
-    description: Optional iOS minimum target major.minor (13.0 to 27.9); default 15.0. macOS ARM64 is 11.0 and Intel is 10.15.
+    description: Optional iOS minimum target major.minor (13.0 to 27.9 device; 15.0 to 27.9 simulator); default 15.0. macOS ARM64 is 11.0 and Intel is 10.15.
     required: false
     default: ""
   strict-availability:
@@ -64,6 +68,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_TARGET_ENVIRONMENT: ${{ inputs.target-environment }}
         CHECK_TARGET_ARCH: ${{ inputs.target-architecture }}
         CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
@@ -74,6 +79,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_TARGET_ENVIRONMENT: ${{ inputs.target-environment }}
         CHECK_TARGET_ARCH: ${{ inputs.target-architecture }}
         CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         CHECK_SOURCES: ${{ inputs.sources }}
