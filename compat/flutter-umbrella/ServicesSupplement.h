@@ -14,7 +14,8 @@ FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
 // are compile-time declarations only; no OS symbol is implemented here.
 @interface NSBundle (IOSPluginCheckPublicBundleAPI)
 + (nullable instancetype)bundleWithURL:(NSURL *)url;
-@property (nullable, readonly, copy) NSURL *appStoreReceiptURL;
+@property (nullable, readonly, copy) NSURL *appStoreReceiptURL
+ __attribute__((availability(ios,introduced=7.0,deprecated=18.0)));
 @end
 @interface NSProcessInfo (IOSPluginCheckPublicProcessAPI)
 @property (readonly, getter=isiOSAppOnVision) BOOL iOSAppOnVision
