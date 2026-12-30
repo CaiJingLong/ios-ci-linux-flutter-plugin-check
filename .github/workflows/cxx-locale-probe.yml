@@ -1,0 +1,122 @@
+name: Focused public Darwin C++ locale-header boundary across two actual FFI plugins
+on:
+  push:
+    paths: ['.github/workflows/cxx-locale-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cpp-ffi-macos-${{ matrix.runner }}
+          run-id: 52716073305
+          github-token: ${{ github.token }}
+          path: staged
+      - name: Confirm staged public config and create true locale/type fixture
+        run: |
+          echo "b2390ef3fc9b74ee8aa730c0b612b00cddc9346208098b2a245500706805956d  staged/libcxx-build/include/c++/v1/__config_site" | sha256sum -c -
+          mkdir -p cpp-fixtures
+          cat > cpp-fixtures/locale.cpp <<'EOF'
+          #include <sys/types.h>
+          #include <langinfo.h>
+          #include <sstream>
+          #include <locale>
+          static_assert(sizeof(nl_item)==sizeof(int));
+          static_assert(CODESET==0 && RADIXCHAR==50 && THOUSEP==51);
+          static_assert(sizeof(u_int16_t)==2 && sizeof(u_int32_t)==4);
+          std::string format_number(int n) {
+            std::ostringstream s;
+            s.imbue(std::locale::classic());
+            s << n;
+            return s.str();
+          }
+          const char* code_set(locale_t x){ return nl_langinfo_l(CODESET,x); }
+          EOF
+      - name: Real C++ locale consumer with exact public C type declarations
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          cxx-standard: '20'
+          sources: cpp-fixtures/locale.cpp
+          include-dirs: |
+            compat/macos-cxx-public
+            staged/libcxx-build/include/c++/v1
+          report-dir: reports/locale-fixture
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: |
+            src
+            macos/include
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Actual FlutterRecorder native filter using public SpeexDSP headers
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          sources: upstream/recorder/src/filters/filters.cpp
+          include-dirs: |
+            compat/macos-cxx-public
+            staged/libcxx-build/include/c++/v1
+            upstream/recorder/src
+            upstream/recorder/macos/include
+          report-dir: reports/recorder-filter
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: khoren93/flutter_zxing
+          ref: 3450ea3a8b08b899ed6efc4683f48b930c6a971b
+          sparse-checkout: native
+          path: upstream/zxing
+          persist-credentials: false
+      - name: Original Flutter ZXing camera FFI C++20 source
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          cxx-standard: '20'
+          sources: upstream/zxing/native/fzx_camera.cpp
+          include-dirs: |
+            compat/macos-cxx-public
+            staged/libcxx-build/include/c++/v1
+            upstream/zxing/native
+          report-dir: reports/zxing-camera
+      - name: Exact result summary (any unresolved input fails)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('reports')
+          summary={}
+          for n in ['locale-fixture','recorder-filter','zxing-camera']:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count')}
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==1 and s['macho']['cpu']=='arm64'
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: cxx-locale-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
