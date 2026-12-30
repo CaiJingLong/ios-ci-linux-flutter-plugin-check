@@ -116,6 +116,18 @@ try:
     if override:
         report["flutter_headers_kind"]="caller-supplied"
         report["flutter_header_engine"]=None
+    profile = os.environ.get("CHECK_COMPATIBILITY_PROFILE","none")
+    if profile not in ("none","flutter-umbrella"):
+        raise ValueError("compatibility-profile must be none or flutter-umbrella")
+    report["compatibility_profile"] = profile
+    adapter = None
+    if profile != "none":
+        adapter = pathlib.Path(os.environ["ACTION_DIR"])/"compat"/profile
+        report["compatibility_declarations"] = [
+            {"path":str(p.relative_to(adapter)), "sha256":sha(p)}
+            for p in sorted(adapter.rglob("*.h"))
+        ]
+        print("Using opt-in public compatibility declarations only (no SDK or runtime)", flush=True)
     sdk=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk"
     clang_dir=base/"clang/bin"
     langs={".c":"c",".cc":"c++",".cpp":"c++",".cxx":"c++",".m":"objective-c",".mm":"objective-c++"}
@@ -146,6 +158,8 @@ try:
             if arc=="true":
                 argv+=["-fobjc-arc"]
         argv += ["-I",str(flutter)]
+        if adapter and is_objc:
+            argv += ["-I",str(adapter)]
         for d in include_dirs:
             argv+=["-I",str(d)]
         argv+=["-c",str(src),"-o",str(obj)]

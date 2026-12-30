@@ -16,6 +16,10 @@ inputs:
     description: Workspace-relative include root containing Flutter/ headers (empty uses pinned Flutter 3.50.3 public headers)
     required: false
     default: ""
+  compatibility-profile:
+    description: Optional compile-only public declaration adapter (none or flutter-umbrella)
+    required: false
+    default: none
   timeout-seconds:
     description: Maximum time per source, 1-600 seconds
     required: false
@@ -46,6 +50,7 @@ runs:
         CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
         CHECK_REPORT_DIR: ${{ inputs.report-dir }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
+        CHECK_COMPATIBILITY_PROFILE: ${{ inputs.compatibility-profile }}
         CHECK_TIMEOUT: ${{ inputs.timeout-seconds }}
         CHECK_ARC: ${{ inputs.arc }}
       run: python3 -u "$ACTION_DIR/scripts/compile.py"

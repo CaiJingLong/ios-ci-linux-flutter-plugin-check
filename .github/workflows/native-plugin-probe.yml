@@ -1,13 +1,17 @@
 name: ff_native_screenshot integration-header compatibility probe
 on:
   push:
-    paths: ['.github/workflows/native-plugin-probe.yml']
+    paths: ['.github/workflows/native-plugin-probe.yml', 'compat/**', 'fixtures/profile/**']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native-plugin:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -20,17 +24,53 @@ jobs:
           ref: 74525b1426c1b5417ce39b6728923405d2f59a00
           path: upstream/ff_native_screenshot
           persist-credentials: false
+      - name: Verify public notification declaration ABI in a real object
+        uses: ./
+        with:
+          sources: fixtures/profile/notifications.m
+          report-dir: profile-report
+          compatibility-profile: flutter-umbrella
       - name: Compile the genuine plugin and Pigeon channel bridge without Xcode
+        id: plugin
+        continue-on-error: true
         uses: ./
         with:
           sources: |
             upstream/ff_native_screenshot/ios/Classes/FfNativeScreenshotPlugin.m
             upstream/ff_native_screenshot/ios/Classes/ScreenshotApi.m
           report-dir: integration-report
+          compatibility-profile: flutter-umbrella
+      - name: Check that the adapter does not hide real source errors
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          sources: fixtures/invalid.m
+          report-dir: profile-negative
+          compatibility-profile: flutter-umbrella
+      - name: Assert compile-only results (fail unless 2/2 real plugin objects)
+        if: always()
+        env:
+          BAD: ${{ steps.bad.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          def read(name):
+              return json.loads((pathlib.Path(name)/'report.json').read_text())
+          assert read('profile-report')['verified_count']==1
+          negative=read('profile-negative')
+          assert os.environ['BAD']=='failure' and negative['sources'][0]['status']=='compile_error'
+          report=read('integration-report')
+          assert report['compatibility_profile']=='flutter-umbrella'
+          assert report['verified_count']==2 and report['status']=='passed', report
+          PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: ff-native-screenshot-compatibility-report
-          path: integration-report
+          name: ff-native-screenshot-compatibility-${{ matrix.runner }}
+          path: |
+            integration-report
+            profile-report
+            profile-negative
           if-no-files-found: warn
           retention-days: 14
