@@ -1,0 +1,43 @@
+name: Focused original macOS geolocator registration NSWorkspace check
+on:
+  push:
+    paths: ['.github/workflows/macos-geolocator-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Baseflow/flutter-geolocator
+          ref: 5eab910b8109741db77ba21d1e0cabae7efe7ba5
+          sparse-checkout: geolocator_apple/darwin
+          path: upstream/geolocator
+          persist-credentials: false
+      - name: Only previously unresolved original native macOS source
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/GeolocatorPlugin.m
+          include-dirs: |
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/include/geolocator_apple
+          report-dir: reports/geolocator
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: mac-geolocator-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
