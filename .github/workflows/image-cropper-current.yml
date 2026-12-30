@@ -1,0 +1,110 @@
+name: Current image_cropper public dependency source probe
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/image-cropper-current.yml'
+permissions:
+  contents: read
+jobs:
+  original:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: hnvn/flutter_image_cropper
+          ref: 1e94385fd4eb5e86700fce1f90be7d6518992807
+          path: plugin-upstream
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: TimOliver/TOCropViewController
+          ref: ed49bd95ed34debf02968fe1ec0d9bdb3577ba93
+          path: crop-upstream
+          persist-credentials: false
+      - name: Prepare real public dependency headers and diagnostic fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C plugin-upstream rev-parse HEAD)" = 1e94385fd4eb5e86700fce1f90be7d6518992807
+          test "$(git -C crop-upstream rev-parse HEAD)" = ed49bd95ed34debf02968fe1ec0d9bdb3577ba93
+          mkdir -p crop-public/TOCropViewController
+          # Copy the upstream SPM public headers, dereferencing its tracked symlinks.
+          cp -L crop-upstream/Objective-C/TOCropViewController/include/*.h crop-public/TOCropViewController/
+          ls -l crop-public/TOCropViewController
+          cat > crop-public/module.modulemap <<'MAP'
+          module TOCropViewController {
+            umbrella "TOCropViewController"
+            export *
+          }
+          MAP
+          cat > crop-public/negative.m <<'EOF'
+          #import <UIKit/UIKit.h>
+          void bad(UIImage *image) { [image notAnActualImageOperation]; }
+          EOF
+          cat > crop-public/positive.m <<'EOF'
+          #import <UIKit/UIKit.h>
+          NSData *encoded(UIImage *image) { return UIImageJPEGRepresentation(image, 0.8); }
+          EOF
+      - name: Original image_cropper plugin implementation
+        id: original
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: plugin-upstream/image_cropper/ios/image_cropper/Sources/image_cropper/FLTImageCropperPlugin.m
+          include-dirs: |
+            plugin-upstream/image_cropper/ios/image_cropper/Sources/image_cropper/include
+            crop-public
+          module-maps: crop-public/module.modulemap
+          report-dir: original-report
+      - name: Known public image API positive
+        id: pos
+        uses: ./
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: crop-public/positive.m
+          report-dir: positive-report
+      - name: Real unsupported Objective-C selector must fail
+        id: neg
+        continue-on-error: true
+        uses: ./
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: crop-public/negative.m
+          report-dir: negative-report
+      - name: Report original source outcome without hiding errors
+        if: always()
+        shell: bash
+        env:
+          ORIGINAL: ${{ steps.original.outcome }}
+          POS: ${{ steps.pos.outcome }}
+          NEG: ${{ steps.neg.outcome }}
+        run: |
+          set -euo pipefail
+          for path in original-report positive-report negative-report; do
+            if test -f "$path/report.json"; then cat "$path/report.json"; fi
+          done
+          test "$POS" = success
+          test "$NEG" = failure
+          grep -R -F 'notAnActualImageOperation' negative-report
+          test "$ORIGINAL" = success
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: image-cropper-${{ matrix.runner }}
+          path: |
+            original-report
+            positive-report
+            negative-report
+            plugin-upstream/image_cropper/LICENSE
+            crop-upstream/LICENSE
