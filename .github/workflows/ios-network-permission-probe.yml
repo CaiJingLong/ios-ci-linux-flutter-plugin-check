@@ -1,0 +1,81 @@
+name: Focused iOS network and permission source checks
+on:
+  push:
+    paths: ['.github/workflows/ios-network-permission-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercommunity/plus_plugins
+          ref: 907994b0e52c2c11ae2f2ccc08d0658e1c73dbaf
+          sparse-checkout: packages/network_info_plus/network_info_plus/ios
+          path: upstream/plus
+          persist-credentials: false
+      - name: Actual network_info_plus registration source
+        uses: ./
+        continue-on-error: true
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: upstream/plus/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/FPPNetworkInfoPlusPlugin.m
+          include-dirs: |
+            upstream/plus/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus
+            upstream/plus/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/include/network_info_plus
+          report-dir: reports/network_info_plus
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Baseflow/flutter-permission-handler
+          ref: e2326598065ec5d6d505fa113b7a33e13d982223
+          sparse-checkout: permission_handler_apple/ios
+          path: upstream/permission
+          persist-credentials: false
+      - name: Actual permission_handler_apple registration source
+        uses: ./
+        continue-on-error: true
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/PermissionHandlerPlugin.m
+          include-dirs: |
+            upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple
+            upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/include/permission_handler_apple
+            upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/strategies
+            upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/util
+          report-dir: reports/permission_handler_apple
+      - name: Summarize exact results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          root=pathlib.Path('reports')
+          names=['network_info_plus','permission_handler_apple']
+          summary={}
+          for name in names:
+              r=json.loads((root/name/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[name]={'status':r['status'],'verified':r.get('verified_count',0),'requested':r.get('requested_count',0)}
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==2 and s['macho']['cpu']=='arm64',s
+          print(json.dumps(summary,indent=2))
+          (root/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: focused-ios-network-permission-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
