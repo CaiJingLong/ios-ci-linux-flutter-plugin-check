@@ -1,0 +1,158 @@
+name: Experimental genuine LLVM libcxx headers and native FFI audio source probe
+on:
+  push:
+    paths: ['.github/workflows/cxx-ffi-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, system: iOS, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, system: iOS, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, system: Darwin, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, system: Darwin, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: llvm/llvm-project
+          ref: 07d67299a15ce03b053736e2d31a668ee0576987
+          sparse-checkout: |
+            libcxx
+            libcxxabi
+            libunwind
+            runtimes
+            cmake
+            llvm/cmake
+            llvm/utils
+          path: upstream/llvm
+          persist-credentials: false
+      - name: Prepare verified compiler and public target header view
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+        run: python3 -u scripts/setup.py
+      - name: Configure official LLVM runtime headers against requested genuine compiler target
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+          TARGET_SYSTEM: ${{ matrix.system }}
+        run: |
+          mkdir -p cpp-reports
+          PYTHONPATH=scripts python3 -u - <<'PY'
+          from config import layout,ISIM_VERSION,TARGET,MINIMUM_OS
+          import subprocess,pathlib,os
+          root=pathlib.Path('cpp-reports')
+          base,_,_=layout()
+          clang=base/'clang/bin'
+          sdk=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk"
+          args=['cmake','-G','Ninja','-S','upstream/llvm/runtimes','-B','libcxx-build',
+            '-DLLVM_ENABLE_RUNTIMES=libcxx','-DLIBCXX_ENABLE_SHARED=OFF','-DLIBCXX_ENABLE_STATIC=ON',
+            '-DLIBCXX_INSTALL_LIBRARY=OFF','-DLIBCXX_INCLUDE_TESTS=OFF','-DLLVM_INCLUDE_TESTS=OFF',
+            '-DCMAKE_SYSTEM_NAME='+os.environ['TARGET_SYSTEM'],'-DCMAKE_OSX_ARCHITECTURES=arm64',
+            '-DCMAKE_OSX_SYSROOT='+str(sdk),'-DCMAKE_OSX_DEPLOYMENT_TARGET='+MINIMUM_OS,
+            '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY',
+            '-DCMAKE_C_COMPILER='+str(clang/'clang'),'-DCMAKE_CXX_COMPILER='+str(clang/'clang++'),
+            '-DCMAKE_C_COMPILER_TARGET='+TARGET,'-DCMAKE_CXX_COMPILER_TARGET='+TARGET,
+            '-DCMAKE_AR='+str(clang/'llvm-ar'),'-DCMAKE_RANLIB='+str(clang/'llvm-ranlib')]
+          print('Configuring official LLVM libc++ source for',TARGET,flush=True)
+          with (root/'cmake.log').open('w') as out:
+              p=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
+              for line in p.stdout:
+                  out.write(line); out.flush(); print('cmake:',line,end='',flush=True)
+              rc=p.wait()
+          if rc: raise SystemExit(rc)
+          subprocess.run(['cmake','--build','libcxx-build','--target','generate-cxx-headers'],check=True,timeout=300)
+          sites=list(pathlib.Path('libcxx-build').glob('**/__config_site'))
+          assert len(sites)==1,sites
+          print('Official generated target config:',sites[0])
+          print(sites[0].read_text())
+          common=[p.parent for p in pathlib.Path('libcxx-build').glob('**/vector') if p.is_file()]
+          assert len(common)==1,common
+          # Normalize the generated directory structure without editing any header.
+          (root/'include-dirs.txt').write_text(str(sites[0].parent)+'\n'+str(common[0])+'\n')
+          with pathlib.Path(os.environ['GITHUB_ENV']).open('a') as env:
+              env.write('LIBCXX_SITE_DIR='+str(sites[0].parent)+'\nLIBCXX_COMMON_DIR='+str(common[0])+'\n')
+          PY
+      - name: Create explicit C++ standard library positive and negative probes
+        run: |
+          mkdir -p cpp-fixtures
+          cat > cpp-fixtures/valid.cpp <<'EOF'
+          #include <vector>
+          #include <string>
+          #include <optional>
+          std::optional<std::string> example(const std::vector<std::string>& xs) {
+            if (xs.empty()) return std::nullopt;
+            return xs.front();
+          }
+          EOF
+          cat > cpp-fixtures/invalid.cpp <<'EOF'
+          #include <vector>
+          int example() { std::vector<int> v; return v.not_a_real_method(); }
+          EOF
+      - name: Verify actual C++ type checking and platform object
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          sources: cpp-fixtures/valid.cpp
+          include-dirs: |
+            ${{ env.LIBCXX_SITE_DIR }}
+            ${{ env.LIBCXX_COMMON_DIR }}
+          report-dir: cpp-reports/cxx-positive
+      - name: Negative C++ type check
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          sources: cpp-fixtures/invalid.cpp
+          include-dirs: |
+            ${{ env.LIBCXX_SITE_DIR }}
+            ${{ env.LIBCXX_COMMON_DIR }}
+          report-dir: cpp-reports/cxx-negative
+      - name: Assert C++ negative control is a true compiler failure
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('cpp-reports/cxx-negative')
+          r=json.loads((p/'report.json').read_text())
+          assert r['sources'][0]['status']=='compile_error',r
+          assert 'not_a_real_method' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: src
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Original FlutterRecorder media and signal-processing FFI translation units
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/recorder/src/analyzer.cpp
+            upstream/recorder/src/filters/filters.cpp
+            upstream/recorder/src/flutter_recorder_miniaudio_objc.mm
+          include-dirs: |
+            ${{ env.LIBCXX_SITE_DIR }}
+            ${{ env.LIBCXX_COMMON_DIR }}
+            upstream/recorder/src
+          report-dir: cpp-reports/recorder
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: cpp-ffi-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            cpp-reports
+            libcxx-build/CMakeCache.txt
+            libcxx-build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+          retention-days: 14
