@@ -13,6 +13,8 @@ extern "C" {
 extern CFStringRef const kCGImagePropertyProfileName;
 extern CFStringRef const kCGImagePropertyIsFloat;
 extern CFStringRef const kCGImagePropertyIsIndexed;
+extern CFStringRef const kCGImageDestinationOptimizeColorForSharing
+ __attribute__((availability(ios,introduced=9.3)));
 #ifdef __cplusplus
 }
 #endif
