@@ -10,14 +10,20 @@
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 @end
 // Apple explicitly documents arm64 center=1/right=2, unlike x86_64
-// macOS center=2/right=1. This checker currently targets ARM64 only.
-#if !defined(__aarch64__) || !defined(__APPLE__)
-#error "Expected actual ARM64 Darwin target for text declaration subset"
+// macOS center=2/right=1. Select by actual compiler CPU and macOS target.
+#include <TargetConditionals.h>
+#if !defined(__APPLE__) || !TARGET_OS_OSX || !(defined(__aarch64__) || defined(__x86_64__))
+#error "Expected actual supported macOS target for text declaration subset"
 #endif
 typedef NS_ENUM(NSInteger, NSTextAlignment) {
   NSTextAlignmentLeft = 0,
+  #if defined(__x86_64__)
+  NSTextAlignmentCenter = 2,
+  NSTextAlignmentRight = 1,
+  #else
   NSTextAlignmentCenter = 1,
   NSTextAlignmentRight = 2,
+  #endif
   NSTextAlignmentJustified = 3,
   NSTextAlignmentNatural = 4,
 };
