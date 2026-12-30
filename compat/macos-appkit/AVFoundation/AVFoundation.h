@@ -6,4 +6,5 @@
 // No complete AVFoundation API, implementation or link is supplied.
 #import <AVFoundation/AVAsset.h>
 #import "../../shared-public/PlayerMetadataDelegate.h"
+#import "PublicPlayerFactory.h"
 #endif
