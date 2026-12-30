@@ -74,7 +74,7 @@ def layout():
     if platform.system() != "Linux" or platform.machine() not in CLANGS:
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
-    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + ("-plugin-check-v3-" if IS_MACOS else "-plugin-check-v2-") + sha[:12] + "-" + ISIM_SHA[:12])
+    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v3-" + sha[:12] + "-" + ISIM_SHA[:12])
     return base, arch, sha
 
 def workspace_path(raw, exist=True, directory=None):
