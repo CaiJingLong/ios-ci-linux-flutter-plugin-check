@@ -8,38 +8,14 @@ import struct
 import subprocess
 import time
 from config import (ENGINE, TARGET, TARGET_PLATFORM, IS_MACOS, PLATFORM_LABEL,
-                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, DEPLOYMENT_TARGET, FLUTTER_FRAMEWORK,
+                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, DEPLOYMENT_TARGET, TARGET_ARCH, FLUTTER_FRAMEWORK,
                     ISIM_VERSION, layout, workspace_path)
 
 def sha(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
-def macho(path):
-    data = path.read_bytes()
-    if len(data) < 32:
-        raise ValueError("Truncated Mach-O header")
-    magic, cpu, subtype, kind, n, size, flags, reserved = struct.unpack_from("<8I", data)
-    if (magic,cpu,kind) != (0xfeedfacf,0x0100000c,1):
-        raise ValueError("Expected ARM64 MH_OBJECT Mach-O")
-    if size > len(data)-32 or n > size//8:
-        raise ValueError("Invalid Mach-O load command region")
-    offset = 32
-    versions = []
-    for _ in range(n):
-        cmd, sz = struct.unpack_from("<II", data, offset)
-        if sz < 8 or offset+sz > 32+size:
-            raise ValueError("Invalid Mach-O load command")
-        if cmd == 0x32:
-            if sz < 24:
-                raise ValueError("Truncated LC_BUILD_VERSION")
-            _, _, plat, minos, sdk, tools = struct.unpack_from("<6I", data, offset)
-            versions.append((plat,minos))
-        offset += sz
-    if versions != [(MACHO_PLATFORM,MACHO_MINIMUM_OS)]:
-        raise ValueError(f"Expected one {PLATFORM_LABEL} {MINIMUM_OS} LC_BUILD_VERSION, got {versions}")
-    return {"platform":PLATFORM_LABEL, "platform_number":MACHO_PLATFORM, "cpu":"arm64", "filetype":"MH_OBJECT",
-            "minimum_os":MINIMUM_OS, "sha256":sha(path), "bytes":len(data)}
+from macho import macho
 
 def cpu_sample():
     v = list(map(int,pathlib.Path("/proc/stat").read_text().splitlines()[0].split()[1:]))
@@ -95,7 +71,7 @@ out.mkdir(parents=True)
 report_file = out / "report.json"
 with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
     f.write("report="+str(report_file.relative_to(workspace))+"\n")
-report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM, "deployment_target":DEPLOYMENT_TARGET, "minimum_os":MINIMUM_OS,
+report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM, "deployment_target":DEPLOYMENT_TARGET, "target_architecture":TARGET_ARCH, "minimum_os":MINIMUM_OS,
           "toolchain":json.loads((base/"verified.json").read_text()),
           "flutter_header_engine":ENGINE, "flutter_headers_kind":"pinned public source headers",
           "sources":[], "status":"failed"}
@@ -204,7 +180,7 @@ try:
         elif rc==0:
             try:
                 record.update(macho=macho(obj),status="verified",object=obj.name)
-                print(f"Verified ARM64 {PLATFORM_LABEL} Mach-O object: {label}",flush=True)
+                print(f"Verified {TARGET_ARCH.upper()} {PLATFORM_LABEL} Mach-O object: {label}",flush=True)
             except (ValueError,struct.error,OSError) as exc:
                 record.update(status="invalid_object",error=str(exc))
         if record["status"]!="verified":
