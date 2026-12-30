@@ -1,0 +1,122 @@
+name: Explicit Clang modules and actual open-source image dependencies
+on:
+  push:
+    paths: ['.github/workflows/image-dependency-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  modules:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare module fixtures (declarations only)
+        run: |
+          mkdir -p module-inputs
+          printf '%s\n' 'int example_value(void);' > module-inputs/example.h
+          printf '%s\n' 'module Example { header "example.h" export * }' > module-inputs/example.modulemap
+          printf '%s\n' '@import Example;' 'int check(void) { return example_value(); }' > module-inputs/valid.m
+          printf '%s\n' '@import Example;' 'int check(void) { return missing_example_function(); }' > module-inputs/invalid.m
+      - uses: ./
+        with:
+          sources: module-inputs/valid.m
+          module-maps: module-inputs/example.modulemap
+          report-dir: reports/module-positive
+      - uses: ./
+        continue-on-error: true
+        id: broken
+        with:
+          sources: module-inputs/invalid.m
+          module-maps: module-inputs/example.modulemap
+          report-dir: reports/module-negative
+      - name: Assert real module and strict compile evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          root=pathlib.Path('reports')
+          a=json.loads((root/'module-positive/report.json').read_text())
+          b=json.loads((root/'module-negative/report.json').read_text())
+          assert a['verified_count']==1 and a['sources'][0]['macho']['platform_number']==2,a
+          assert len(a['explicit_module_maps'])==1,a
+          assert b['sources'][0]['status']=='compile_error',b
+          assert 'missing_example_function' in (root/'module-negative/001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_image_compress
+          ref: c5c27636ef973e7e460622d48af9d96a7ec2cfdd
+          sparse-checkout: packages/flutter_image_compress_common/ios
+          path: upstream/image
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: SDWebImage/SDWebImage
+          ref: 73b9397cfbd902f606572964055464903b1d84c6
+          sparse-checkout: SDWebImage/Core
+          path: upstream/sd
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: SDWebImage/SDWebImageWebPCoder
+          ref: b442fafefeee8d3f489e33e69e0bb9407deb4757
+          sparse-checkout: SDWebImageWebPCoder/Classes
+          path: upstream/webp
+          persist-credentials: false
+      - name: Declare explicit subset modules referencing only original open-source headers
+        run: |
+          mkdir -p module-inputs
+          cat > module-inputs/dependencies.modulemap <<'EOF'
+          module SDWebImage {
+            header "../upstream/sd/SDWebImage/Core/SDImageCodersManager.h"
+            export *
+          }
+          module SDWebImageWebPCoder {
+            header "../upstream/webp/SDWebImageWebPCoder/Classes/SDImageWebPCoder.h"
+            header "../upstream/webp/SDWebImageWebPCoder/Classes/UIImage+WebP.h"
+            header "../upstream/webp/SDWebImageWebPCoder/Classes/SDWebImageWebPCoderDefine.h"
+            export *
+          }
+          EOF
+      - name: Original image plugin external-dependency consumers
+        uses: ./
+        continue-on-error: true
+        with:
+          compatibility-profile: flutter-umbrella
+          module-maps: module-inputs/dependencies.modulemap
+          sources: |
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/CompressFileHandler.m
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/CompressHandler.m
+          include-dirs: |
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/include/flutter_image_compress_common
+            upstream/sd/SDWebImage/Core
+            upstream/webp/SDWebImageWebPCoder/Classes
+          report-dir: reports/image
+      - name: Preserve exact failure rather than report partial coverage as green
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          root=pathlib.Path('reports')
+          r=json.loads((root/'image/report.json').read_text())
+          for s in r['sources']:
+              if s['status']=='verified':
+                  assert s['macho']['platform_number']==2 and s['macho']['cpu']=='arm64',s
+          print(json.dumps({'verified':r.get('verified_count'),'requested':r.get('requested_count'),'status':r['status']},indent=2))
+          assert r['status']=='passed',r
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: image-dependency-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
