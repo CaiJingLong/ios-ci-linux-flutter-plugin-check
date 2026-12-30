@@ -1,0 +1,64 @@
+name: Actual historical Objective-C Flutter video player implementation survey
+on:
+  push:
+    paths: ['.github/workflows/video-objc-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare verified public headers and actual explicit module map
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+        run: |
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 06ed8dedc108a11747181ca5ed5aa02ee7a7137c
+          sparse-checkout: packages/video_player/video_player_avfoundation/darwin
+          path: upstream/video
+          persist-credentials: false
+      - name: Original selected player, texture, track, factory, event, frame and Pigeon implementations
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPVideoPlayer.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPTextureBasedVideoPlayer.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/AVAssetTrackUtils.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPAVFactory.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPEventBridge.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPFrameUpdater.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/VideoPlayerInstanceMessages.g.m
+          include-dirs: |
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/include/video_player_avfoundation_objc
+          report-dir: reports/video
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: video-objc-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            reports
+            module-inputs
+          if-no-files-found: warn
+          retention-days: 14
