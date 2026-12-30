@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@75f8cefba25cc837b088509169c15b8a8c20ad09
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@6700d3481c305cfaeb6c059a3b29f0eecf4a39bf
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -112,7 +112,7 @@ Adapt the two source paths to your plugin. Only this specific native source set 
 The actual macOS target is implemented independently from the iOS target. The checker invokes pinned Clang with `arm64-apple-macos11.0`, verifies target preprocessing (`TARGET_OS_OSX=1`, `TARGET_OS_IOS=0`, `TARGET_OS_IPHONE=0`) and checks every actual object for macOS `LC_BUILD_VERSION` platform **1**, CPU ARM64, deployment 11.0. It downloads genuine `FlutterMacOS` platform headers and common headers from the pinned public Flutter sources, not iOS headers renamed to macOS. `macos-appkit` supplements only the measured public AppKit declaration subset. No proprietary SDK, binary OS implementations, symbol stubs, or Swift target modules are supplied.
 
 ```yaml
-- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@75f8cefba25cc837b088509169c15b8a8c20ad09
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@6700d3481c305cfaeb6c059a3b29f0eecf4a39bf
   with:
     target-platform: macos
     compatibility-profile: macos-appkit
@@ -210,3 +210,19 @@ The [focused independent media split-header probe](https://github.com/CaiJingLon
 | [Flutter ZXing 5.0.0-beta.2](https://github.com/khoren93/flutter_zxing/tree/3450ea3a8b08b899ed6efc4683f48b930c6a971b), original C++20 native camera frame processor `native/fzx_camera.cpp` (not the complete ZXing engine) | no iOS libc++ proof | 0/1 → **1/1 per host** |
 
 The action allows the caller to explicitly supply the generated public header include directory and the optional narrow public type supplement. The reference workflow downloads a trusted immutable prior artifact from this very repository and verifies its exact generated config; nothing from the host's Linux C++ library is used. No portable artifact availability guarantee beyond documented retention, no binary linking or Dart code-assets bundling test, no real device recording/decoding tested. The C++ artifact stage and consumer workflow are independent, to avoid repeated toolchain preparation when exploring source coverage.
+
+## Image editing, native sharing and audio registration expansion
+
+The [original source four-way survey](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52719826904), [focused exact public type retest](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52720472845) and [macOS final two selected editor sources](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52720670607) verified the following results. Counts identical for x64 and ARM64 Linux hosts.
+
+| Original pinned package source selection | iOS initial → latest | macOS initial → latest |
+|---|---:|---:|
+| [FlutterCandies image_editor_common](https://github.com/fluttercandies/flutter_image_editor/tree/2d1d1943c4e38a2aea7c6823676c697baabe8e4c/image_editor_common), four selected registration/method-handler/conversion/merge files | 2/4 → **4/4** | 0/4 → **4/4** |
+| [audio_session 0.2.4](https://github.com/ryanheise/audio_session/tree/e25943319f9b3792db65f8056c30bf956df2aa2c), original AudioSessionPlugin.m registration | **1/1** | **1/1** |
+| audio_session actual iOS DarwinAudioSession.m implementation | **0/1** — broad missing AVAudioSession data source/channel/route and related APIs | — |
+| [just_audio 0.10.6](https://github.com/ryanheise/just_audio/tree/454a24cac1c39442009f9e18ceccceac8e53d4a8/just_audio), original JustAudioPlugin.m registration only | 0/1 → **1/1** | 0/1 → **1/1** |
+| [share_plus](https://github.com/fluttercommunity/plus_plugins/tree/907994b0e52c2c11ae2f2ccc08d0658e1c73dbaf/packages/share_plus/share_plus), original iOS FPPSharePlusPlugin.m | **1/1** | — |
+
+The image-editor initial blocker is a measured declaration mismatch with [Apple's public libdispatch](https://github.com/apple-oss-distributions/libdispatch/blob/2361ffb78a76f7ee488cd052eb0bc5c767118bf9/dispatch/queue.h): its actual global-queue API returns the more specific `dispatch_queue_global_t`, whereas the original pinned public compatibility declaration used the broader `dispatch_queue_t`. Both types and actual protocol inheritance already existed. The prepared header correction changes only that declaration and records hashes, not type layout or runtime behavior. A real positive and deliberately incompatible base→global queue return negative fixture verify strict typing on **both targets and hosts**. The macOS [public text alignment documentation](https://developer.apple.com/documentation/appkit/nstextalignment/center) explicitly distinguishes ARM64 center=1/right=2 from x86_64 center=2/right=1; the narrow [AppKit declaration profile](compat/macos-appkit/README.md) preserves genuine ARM64 numeric values and the compiled fixture asserts them. Public ImageIO color-sharing key and actual selected initializer/color/font/paragraph declarations complete the measured image-editing source checks. The macOS media umbrella is an explicitly narrow public AVAsset/metadata delegate type subset, not a full replacement AVFoundation framework; no UIKit is brought back into macOS. iOS and macOS share the documented real metadata protocol hierarchy. No user image manipulation, system audio behavior, sharing or playback actually ran.
+
+Latest independently verified quick-start code pin: `6700d3481c305cfaeb6c059a3b29f0eecf4a39bf`. [iOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52720331956), [iOS real Flutter umbrella](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52720358926), and [macOS target regression](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52720638413) passed on both hosts after the respective latest implementation changes. This is still compile-only; preserve authoritative Xcode builds.
