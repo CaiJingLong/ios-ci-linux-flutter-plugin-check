@@ -1,0 +1,97 @@
+name: Historical image picker native implementation and current keychain native source survey
+on:
+  push:
+    paths: ['.github/workflows/picker-keychain-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare verified public headers and actual explicit module map
+        env:
+          CHECK_PLATFORM: ios
+        run: |
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 312bdb53580680e9e547ead21fda6ea5531a8ea8
+          sparse-checkout: packages/image_picker/image_picker_ios/ios
+          path: upstream/picker
+          persist-credentials: false
+      - name: Original historical image picker implementation and helper translation units
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTImagePickerPlugin.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTImagePickerImageUtil.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTImagePickerPhotoAssetUtil.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTImagePickerMetaDataUtil.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTPHPickerSaveImageToPathOperation.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FIPPickerSeams.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FIPViewProvider.m
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/messages.g.m
+          include-dirs: |
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/include/image_picker_ios
+          report-dir: reports/picker
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: jeroentrappers/flutter_keychain
+          ref: b98ae39a604004042c7210c67a532a34ccad0efa
+          sparse-checkout: ios/flutter_keychain
+          path: upstream/keychain
+          persist-credentials: false
+      - name: Actual Keychain method implementation (compile only, no keychain opened)
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: upstream/keychain/ios/flutter_keychain/Sources/flutter_keychain/FlutterKeychainPlugin.m
+          include-dirs: |
+            upstream/keychain/ios/flutter_keychain/Sources/flutter_keychain
+            upstream/keychain/ios/flutter_keychain/Sources/flutter_keychain/include
+          report-dir: reports/keychain
+      - name: Summarize exact selected original sources, fail if any unresolved
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('reports')
+          summary={}
+          for n in ['picker','keychain']:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count'),'sources':[{k:s[k] for k in ('path','status') if k in s} for s in r['sources']]}
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==2 and s['macho']['cpu']=='arm64',s
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: picker-keychain-${{ matrix.runner }}
+          path: |
+            reports
+            module-inputs
+          if-no-files-found: warn
+          retention-days: 14
