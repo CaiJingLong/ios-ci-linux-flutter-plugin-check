@@ -1,0 +1,120 @@
+name: Real iOS UIKit, files, notifications and download plugin coverage
+on:
+  push:
+    paths: ['.github/workflows/ios-services-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ponnamkarthik/FlutterToast
+          ref: 3995197d69fc5942a1ba8f99ab80ec222e7f6917
+          sparse-checkout: ios
+          path: upstream/fluttertoast
+          persist-credentials: false
+      - name: Compile original fluttertoast source
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/fluttertoast/ios/fluttertoast/Sources/fluttertoast/FluttertoastPlugin.m
+            upstream/fluttertoast/ios/fluttertoast/Sources/fluttertoast/UIView+Toast.m
+          include-dirs: |
+            upstream/fluttertoast/ios/fluttertoast/Sources/fluttertoast
+            upstream/fluttertoast/ios/fluttertoast/Sources/fluttertoast/include/fluttertoast
+          report-dir: survey-reports/fluttertoast
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: crazecoder/open_file
+          ref: 4c0a9624337b02042d3e35815877dbaa36f41e0a
+          sparse-checkout: open_file_ios/ios
+          path: upstream/open-file-ios
+          persist-credentials: false
+      - name: Compile original open-file-ios source
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/open-file-ios/open_file_ios/ios/open_file_ios/Sources/open_file_ios/OpenFilePlugin.m
+          include-dirs: |
+            upstream/open-file-ios/open_file_ios/ios/open_file_ios/Sources/open_file_ios
+            upstream/open-file-ios/open_file_ios/ios/open_file_ios/Sources/open_file_ios/include/open_file_ios
+          report-dir: survey-reports/open-file-ios
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: MaikuB/flutter_local_notifications
+          ref: 0a569e9223400bb9ec55765afa51ef8a62b50a14
+          sparse-checkout: flutter_local_notifications/ios
+          path: upstream/local-notifications
+          persist-credentials: false
+      - name: Compile original local-notifications source
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/local-notifications/flutter_local_notifications/ios/flutter_local_notifications/Sources/flutter_local_notifications/FlutterLocalNotificationsPlugin.m
+          include-dirs: |
+            upstream/local-notifications/flutter_local_notifications/ios/flutter_local_notifications/Sources/flutter_local_notifications
+            upstream/local-notifications/flutter_local_notifications/ios/flutter_local_notifications/Sources/flutter_local_notifications/include/flutter_local_notifications
+          report-dir: survey-reports/local-notifications
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercommunity/flutter_downloader
+          ref: 67afa544336544958322c4c3d42be5615e451626
+          sparse-checkout: ios
+          path: upstream/downloader
+          persist-credentials: false
+      - name: Compile original downloader source
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/downloader/ios/Classes/FlutterDownloaderPlugin.m
+          include-dirs: |
+            upstream/downloader/ios/Classes
+          report-dir: survey-reports/downloader
+      - name: Validate selected source coverage; never hide failures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          root=pathlib.Path('survey-reports')
+          summary={}
+          for name in ["fluttertoast","open-file-ios","local-notifications","downloader"]:
+              r=json.loads((root/name/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[name]={'status':r['status'],'verified':r.get('verified_count',0),'requested':r.get('requested_count',0),'sources':[{k:s[k] for k in ('path','status') if k in s} for s in r['sources']]}
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==2 and s['macho']['cpu']=='arm64',s
+          (root/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          print(json.dumps(summary,indent=2))
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ios-services-${{ matrix.runner }}
+          path: survey-reports
+          if-no-files-found: warn
+          retention-days: 14
