@@ -12,11 +12,17 @@ TARGET_PLATFORM = os.environ.get("CHECK_PLATFORM", "ios")
 if TARGET_PLATFORM not in ("ios", "macos"):
     raise ValueError("target-platform must be ios or macos")
 IS_MACOS = TARGET_PLATFORM == "macos"
+TARGET_ENVIRONMENT = os.environ.get("CHECK_TARGET_ENVIRONMENT", "native")
+if TARGET_ENVIRONMENT not in ("native", "simulator"):
+    raise ValueError("target-environment must be native or simulator")
+IS_SIMULATOR = TARGET_ENVIRONMENT == "simulator"
+if IS_SIMULATOR and IS_MACOS:
+    raise ValueError("simulator target-environment is only valid for iOS")
 TARGET_ARCH = os.environ.get("CHECK_TARGET_ARCH", "arm64")
 if TARGET_ARCH not in ("arm64", "x86_64"):
     raise ValueError("target-architecture must be arm64 or x86_64")
 if not IS_MACOS and TARGET_ARCH != "arm64":
-    raise ValueError("iOS device target requires arm64 (no simulator target)")
+    raise ValueError("Supported iOS device and simulator targets require arm64")
 IS_INTEL = TARGET_ARCH == "x86_64"
 DEFAULT_DEPLOYMENT_TARGET = ("10.15" if IS_INTEL else "11.0") if IS_MACOS else "15.0"
 DEPLOYMENT_TARGET = os.environ.get("CHECK_DEPLOYMENT_TARGET", "") or DEFAULT_DEPLOYMENT_TARGET
@@ -30,9 +36,11 @@ if IS_MACOS and DEPLOYMENT_TARGET != DEFAULT_DEPLOYMENT_TARGET:
     raise ValueError("Experimental macOS target requires " + TARGET_ARCH + " deployment " + DEFAULT_DEPLOYMENT_TARGET)
 if not IS_MACOS and not (13 <= major <= 27 and 0 <= minor <= 9):
     raise ValueError("experimental iOS deployment target must be between 13.0 and 27.9")
-TARGET = TARGET_ARCH + "-apple-" + ("macos" if IS_MACOS else "ios") + DEPLOYMENT_TARGET
-PLATFORM_LABEL = "macOS" if IS_MACOS else "iOS"
-MACHO_PLATFORM = 1 if IS_MACOS else 2
+if IS_SIMULATOR and major < 15:
+    raise ValueError("Experimental ARM64 simulator target requires iOS 15.0 or newer")
+TARGET = TARGET_ARCH + "-apple-" + ("macos" if IS_MACOS else "ios") + DEPLOYMENT_TARGET + ("-simulator" if IS_SIMULATOR else "")
+PLATFORM_LABEL = "macOS" if IS_MACOS else ("iOS Simulator" if IS_SIMULATOR else "iOS")
+MACHO_PLATFORM = 1 if IS_MACOS else (7 if IS_SIMULATOR else 2)
 MACHO_CPU = 0x01000007 if IS_INTEL else 0x0100000c
 MINIMUM_OS = DEPLOYMENT_TARGET + ".0"
 MACHO_MINIMUM_OS = (major << 16) | (minor << 8)
@@ -40,7 +48,7 @@ FLUTTER_FRAMEWORK = "FlutterMacOS" if IS_MACOS else "Flutter"
 TARGET_MACROS = {
     "TARGET_OS_MAC": 1, "TARGET_OS_IPHONE": 0 if IS_MACOS else 1,
     "TARGET_OS_IOS": 0 if IS_MACOS else 1, "TARGET_OS_OSX": 1 if IS_MACOS else 0,
-    "TARGET_OS_SIMULATOR": 0, "TARGET_IPHONE_SIMULATOR": 0,
+    "TARGET_OS_SIMULATOR": 1 if IS_SIMULATOR else 0, "TARGET_IPHONE_SIMULATOR": 1 if IS_SIMULATOR else 0,
     "TARGET_CPU_ARM64": 0 if IS_INTEL else 1, "TARGET_CPU_X86_64": 1 if IS_INTEL else 0, "TARGET_OS_ISIM": 0,
 }
 # The upstream compatibility SDK is iOS-origin, NOT an Apple macOS SDK.
@@ -94,6 +102,8 @@ def layout():
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
     base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v5-" + sha[:12] + "-" + ISIM_SHA[:12])
+    if IS_SIMULATOR:
+        base = base.with_name(base.name + "-sim-arm64")
     if IS_INTEL:
         base = base.with_name(base.name + "-x86_64-min" + DEPLOYMENT_TARGET)
     if DEPLOYMENT_TARGET != DEFAULT_DEPLOYMENT_TARGET:
