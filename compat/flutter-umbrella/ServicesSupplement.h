@@ -4,11 +4,20 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+
+// Public external Bluetooth state key; no value or implementation supplied.
+FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
 
 // Public API declarations omitted by the compatibility snapshot. These
 // are compile-time declarations only; no OS symbol is implemented here.
 @interface NSBundle (IOSPluginCheckPublicBundleAPI)
 + (nullable instancetype)bundleWithURL:(NSURL *)url;
+@property (nullable, readonly, copy) NSURL *appStoreReceiptURL;
+@end
+@interface NSProcessInfo (IOSPluginCheckPublicProcessAPI)
+@property (readonly, getter=isiOSAppOnVision) BOOL iOSAppOnVision
+ __attribute__((availability(ios,introduced=17.0)));
 @end
 @interface NSURL (IOSPluginCheckPublicURLAPI)
 @property (nullable, readonly, copy) NSURL *URLByDeletingLastPathComponent;
