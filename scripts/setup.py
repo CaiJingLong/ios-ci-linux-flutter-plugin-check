@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from config import (CLANG_REV, COMMON_HEADERS, ENGINE, IOS_HEADERS, ISIM_SHA,
-                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS, DEPLOYMENT_TARGET, TARGET_ARCH, IS_INTEL,
+                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS, DEPLOYMENT_TARGET, TARGET_ARCH, IS_INTEL, TARGET_ENVIRONMENT, IS_SIMULATOR,
                     MACOS_SHARED_FRAMEWORKS, MACOS_HEADERS, FLUTTER_FRAMEWORK,
                     layout, workspace_path)
 
@@ -128,10 +128,14 @@ if not stamp.is_file():
         run([str(clang), "--version"], 15)
         macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
                                           "-x", "c", "-include", "TargetConditionals.h",
-                                          "-dM", "-E", "/dev/null"], text=True, timeout=20)
+                                          "-dM", "-E", "-"], text=True, timeout=20,
+                                          input="#if __is_target_environment(simulator)\n#define CHECKER_CLANG_SIMULATOR 1\n#else\n#define CHECKER_CLANG_SIMULATOR 0\n#endif\n")
         for name, value in TARGET_MACROS.items():
             if not re.search(r"(?m)^#define "+name+r" "+str(value)+r"$", macros):
                 raise ValueError(f"Preprocessor target macro verification failed: {name}")
+        simulator_value = 1 if IS_SIMULATOR else 0
+        if not re.search(r"(?m)^#define CHECKER_CLANG_SIMULATOR "+str(simulator_value)+r"$", macros):
+            raise ValueError("Actual compiler simulator environment mismatch")
         cpu_builtin = "__x86_64__" if IS_INTEL else "__aarch64__"
         wrong_builtin = "__aarch64__" if IS_INTEL else "__x86_64__"
         if not re.search(r"(?m)^#define "+cpu_builtin+r" 1$", macros) or re.search(r"(?m)^#define "+wrong_builtin+r" ", macros):
@@ -143,7 +147,7 @@ if not stamp.is_file():
             raise ValueError("Compiler minimum deployment macro mismatch: " + min_version_macro)
         (temp / "verified.json").write_text(json.dumps({
             "target":TARGET,"target_platform":TARGET_PLATFORM,"target_macros":TARGET_MACROS,
-            "deployment_target":DEPLOYMENT_TARGET,"target_architecture":TARGET_ARCH,"compiler_architecture_builtin":cpu_builtin,"compiler_minimum_macro":{min_version_macro:numeric_minimum},
+            "deployment_target":DEPLOYMENT_TARGET,"target_architecture":TARGET_ARCH,"target_environment":TARGET_ENVIRONMENT,"compiler_simulator_environment":bool(simulator_value),"compiler_architecture_builtin":cpu_builtin,"compiler_minimum_macro":{min_version_macro:numeric_minimum},
             "compatibility_sdk_origin":"public isim iOS-origin headers, not Apple SDK",
             "shared_framework_headers":frameworks,"host":platform_name,"clang_revision":CLANG_REV,
             "clang_archive_sha256":clang_sha,"isim_version":ISIM_VERSION,
