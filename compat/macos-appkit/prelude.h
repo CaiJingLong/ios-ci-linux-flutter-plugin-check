@@ -4,6 +4,6 @@
 #import "FoundationSupplement.h"
 #import <MacTypes.h>
 // Real public macOS legacy Foundation functions; only external declarations.
-extern NSString *NSFileTypeForHFSTypeCode(OSType code);
-extern OSType NSHFSTypeCodeFromFileType(NSString *typeString);
+FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(OSType code);
+FOUNDATION_EXPORT OSType NSHFSTypeCodeFromFileType(NSString *typeString);
 #endif

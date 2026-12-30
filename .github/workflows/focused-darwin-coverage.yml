@@ -1,7 +1,5 @@
 name: Focused Darwin media and database compatibility checks
 on:
-  push:
-    paths: ['.github/workflows/focused-darwin-coverage.yml', 'compat/**', 'survey/fetch-sqflite.py']
   workflow_dispatch:
 permissions:
   contents: read

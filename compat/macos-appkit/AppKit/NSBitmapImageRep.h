@@ -15,7 +15,7 @@ typedef NS_ENUM(NSUInteger, NSBitmapImageFileType) {
     NSBitmapImageFileTypeJPEG2000 = 5,
 };
 typedef NSString *NSBitmapImageRepPropertyKey NS_TYPED_EXTENSIBLE_ENUM;
-extern NSBitmapImageRepPropertyKey const NSImageCompressionFactor;
+FOUNDATION_EXPORT NSBitmapImageRepPropertyKey const NSImageCompressionFactor;
 @interface NSImageRep : NSObject
 @end
 @interface NSBitmapImageRep : NSImageRep
