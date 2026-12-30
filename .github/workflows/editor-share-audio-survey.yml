@@ -1,0 +1,141 @@
+name: Actual FlutterCandies image editing, sharing and native audio plugin source survey
+on:
+  push:
+    paths: ['.github/workflows/editor-share-audio-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_image_editor
+          ref: 2d1d1943c4e38a2aea7c6823676c697baabe8e4c
+          sparse-checkout: image_editor_common/${{ matrix.target }}
+          path: upstream/editor
+          persist-credentials: false
+      - name: Original image editor registration, method handler, conversion and merge sources
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common/ImageEditorPlugin.m
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common/FIEPlugin.m
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common/FIConvertUtils.m
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common/FIMerger.m
+          include-dirs: |
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common
+            upstream/editor/image_editor_common/${{ matrix.target }}/image_editor_common/Sources/image_editor_common/include/image_editor_common
+          report-dir: reports/image-editor
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ryanheise/audio_session
+          ref: e25943319f9b3792db65f8056c30bf956df2aa2c
+          sparse-checkout: ${{ matrix.target }}/audio_session
+          path: upstream/audio-session
+          persist-credentials: false
+      - name: Original audio_session plugin registration
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: upstream/audio-session/${{ matrix.target }}/audio_session/Sources/audio_session/AudioSessionPlugin.m
+          include-dirs: |
+            upstream/audio-session/${{ matrix.target }}/audio_session/Sources/audio_session
+            upstream/audio-session/${{ matrix.target }}/audio_session/Sources/audio_session/include/audio_session
+          report-dir: reports/audio-session
+      - name: Original iOS AVAudioSession implementation
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: upstream/audio-session/ios/audio_session/Sources/audio_session/DarwinAudioSession.m
+          include-dirs: |
+            upstream/audio-session/ios/audio_session/Sources/audio_session
+            upstream/audio-session/ios/audio_session/Sources/audio_session/include/audio_session
+          report-dir: reports/audio-session-ios
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ryanheise/just_audio
+          ref: 454a24cac1c39442009f9e18ceccceac8e53d4a8
+          sparse-checkout: just_audio/darwin
+          path: upstream/just-audio
+          persist-credentials: false
+      - name: Original just_audio native registration
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio/JustAudioPlugin.m
+          include-dirs: |
+            upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio
+            upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio/include/just_audio
+          report-dir: reports/just-audio
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: matrix.target == 'ios'
+        with:
+          repository: fluttercommunity/plus_plugins
+          ref: 907994b0e52c2c11ae2f2ccc08d0658e1c73dbaf
+          sparse-checkout: packages/share_plus/share_plus/ios
+          path: upstream/share
+          persist-credentials: false
+      - name: Original iOS share_plus registration and sharing method source
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: upstream/share/packages/share_plus/share_plus/ios/share_plus/Sources/share_plus/FPPSharePlusPlugin.m
+          include-dirs: upstream/share/packages/share_plus/share_plus/ios/share_plus/Sources/share_plus
+          report-dir: reports/share
+      - name: Summarize genuine selected objects; no partial green
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports')
+          names=['image-editor','audio-session','just-audio']
+          if os.environ['TARGET']=='ios': names+=['audio-session-ios','share']
+          summary={}
+          for n in names:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count'),'sources':[{k:s[k] for k in ('path','status') if k in s} for s in r['sources']]}
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==(2 if os.environ['TARGET']=='ios' else 1) and s['macho']['cpu']=='arm64'
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: editor-audio-share-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
