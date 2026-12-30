@@ -4,6 +4,7 @@
 #import "FoundationSupplement.h"
 #import <MacTypes.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#include "PublicPosix.h"
 FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
 // Real public macOS legacy Foundation functions; only external declarations.
 FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(OSType code);
