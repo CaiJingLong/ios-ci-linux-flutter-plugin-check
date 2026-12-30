@@ -75,7 +75,7 @@ jobs:
           assert len(sites)==1,sites
           print('Official generated target config:',sites[0])
           print(sites[0].read_text())
-          common=[p.parent for p in pathlib.Path('libcxx-build').glob('**/vector') if p.is_file()]
+          common=[p.parent for p in pathlib.Path('libcxx-build').glob('**/vector') if p.is_file() and p.parent.name=='v1']
           assert len(common)==1,common
           # Normalize the generated directory structure without editing any header.
           (root/'include-dirs.txt').write_text(str(sites[0].parent)+'\n'+str(common[0])+'\n')
@@ -153,6 +153,8 @@ jobs:
           name: cpp-ffi-${{ matrix.target }}-${{ matrix.runner }}
           path: |
             cpp-reports
+            libcxx-build/include
+            upstream/llvm/libcxx/LICENSE.TXT
             libcxx-build/CMakeCache.txt
             libcxx-build/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: warn
