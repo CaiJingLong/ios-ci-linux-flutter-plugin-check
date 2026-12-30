@@ -1,0 +1,122 @@
+name: Focused macOS texture source and public layer types
+on:
+  push:
+    paths: ['.github/workflows/macos-texture-source-followup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare actual profile-aware module maps
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+        run: |
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p module-fixtures
+          cat > module-fixtures/valid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          @import AVFoundation;
+          CMTime media_time(NSView *view, AVPlayer *player) { AVPlayerLayer *layer=[AVPlayerLayer playerLayerWithPlayer:player]; [view.layer addSublayer:layer]; [layer removeFromSuperlayer]; return player.currentTime; }
+          EOF
+          cat > module-fixtures/invalid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          @import AVFoundation;
+          void broken(AVPlayerLayer *layer) { [layer notARealLayerMethod]; }
+          EOF
+      - name: Genuine macOS public layer type positive fixture
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Reject nonexistent layer selector
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Assert real compiler error
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/negative')
+          assert json.loads((p/'report.json').read_text())['sources'][0]['status']=='compile_error'
+          assert 'notARealLayerMethod' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 06ed8dedc108a11747181ca5ed5aa02ee7a7137c
+          sparse-checkout: packages/video_player/video_player_avfoundation/darwin
+          path: upstream/video
+          persist-credentials: false
+      - name: Original macOS texture source and factory regression
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPAVFactory.m
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/FVPTextureBasedVideoPlayer.m
+          include-dirs: |
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc
+            upstream/video/packages/video_player/video_player_avfoundation/darwin/video_player_avfoundation/Sources/video_player_avfoundation_objc/include/video_player_avfoundation_objc
+          report-dir: reports/video-player
+      - name: Summarize exact unresolved/built source counts
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports')
+          names=['video-player']
+          summary={}
+          for n in names:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count')}
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: macos-texture-source-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            reports
+            module-inputs
+          if-no-files-found: warn
+          retention-days: 14
