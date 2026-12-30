@@ -1,7 +1,7 @@
 name: Real iOS UIKit, files, notifications and download plugin coverage
 on:
   push:
-    paths: ['.github/workflows/ios-services-survey.yml']
+    paths: ['.github/workflows/ios-services-survey.yml', 'compat/flutter-umbrella/ServicesSupplement.h']
   workflow_dispatch:
 permissions:
   contents: read
