@@ -139,6 +139,9 @@ try:
             {"path":str(p.relative_to(adapter)), "sha256":sha(p)}
             for p in sorted(adapter.rglob("*.h"))
         ]
+        shared = adapter.parent/"shared-public"
+        if shared.is_dir():
+            report["shared_public_declarations"] = [{"path":str(p.relative_to(shared)), "sha256":sha(p)} for p in sorted(shared.rglob("*.h"))]
         print("Using opt-in public compatibility declarations only (no SDK or runtime)", flush=True)
     sdk=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk"
     clang_dir=base/"clang/bin"
