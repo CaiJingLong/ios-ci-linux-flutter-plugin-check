@@ -1,0 +1,144 @@
+name: Actual FlutterRecorder Objective-C++ lifecycle and iPhoneOS audio backend source survey
+on:
+  push:
+    paths: ['.github/workflows/recorder-objcxx-source-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Original Objective-C++ mixed language fixture
+        run: |
+          mkdir -p objcxx-fixtures
+          cat > objcxx-fixtures/valid.mm <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          #import <FlutterMacOS/FlutterMacOS.h>
+          #else
+          #import <Flutter/Flutter.h>
+          #endif
+          template<class T> T identity(T v) { return v; }
+          id<FlutterMessageCodec> codec(void) { return identity([FlutterStandardMessageCodec sharedInstance]); }
+          EOF
+          cat > objcxx-fixtures/invalid.mm <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          #import <FlutterMacOS/FlutterMacOS.h>
+          #else
+          #import <Flutter/Flutter.h>
+          #endif
+          void invalid(void) { [FlutterStandardMessageCodec notARealCodecMethod]; }
+          EOF
+      - name: Actual ObjC++ positive
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: objcxx-fixtures/valid.mm
+          report-dir: reports/positive
+      - name: Actual ObjC++ negative
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: objcxx-fixtures/invalid.mm
+          report-dir: reports/negative
+      - name: Assert genuine original Objective-C++ compile diagnostic
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('reports/negative')
+          assert json.loads((p/'report.json').read_text())['sources'][0]['status']=='compile_error'
+          assert 'notARealCodecMethod' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: |
+            src
+            ios
+            macos
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Original actual native engine lifecycle Objective-C++ plugin
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: upstream/recorder/${{ matrix.target }}/flutter_recorder/Sources/flutter_recorder/FlutterRecorderPlugin.mm
+          include-dirs: |
+            upstream/recorder/src
+            upstream/recorder/${{ matrix.target }}/flutter_recorder/include
+          report-dir: reports/lifecycle
+      - name: Retrieve exactly verified standalone private GN C++ public headers for iOS
+        if: matrix.target == 'ios'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p staged
+          curl --fail --silent --show-error --location --max-time 120 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/artifacts/18234406734/zip -o staged/gn-cxx.zip
+          echo '416aab6368b7a490967d4505c4659ffe1d8dc80dfbdbd815380808bc81463bf9  staged/gn-cxx.zip' | sha256sum -c -
+          unzip -p staged/gn-cxx.zip gn-cxx-public.tar.gz > staged/gn-cxx-public.tar.gz
+          echo 'b0b18fd567ae668db2c593f5befccf1dc171d93a700becbe173436b5d6ac1825  staged/gn-cxx-public.tar.gz' | sha256sum -c -
+          tar -xzf staged/gn-cxx-public.tar.gz --no-same-owner --no-same-permissions -C staged
+      - name: Original previously blocked audio backend Objective-C++ source (experimental private ABI diagnostic)
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          compatibility-profile: flutter-umbrella
+          sources: upstream/recorder/src/flutter_recorder_miniaudio_objc.mm
+          include-dirs: |
+            upstream/recorder/src
+            upstream/recorder/ios/include
+          report-dir: reports/backend
+      - name: Summarize actual unchanged native Objective-C++ inputs
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports')
+          names=['lifecycle']+(['backend'] if os.environ['TARGET']=='ios' else [])
+          summary={}
+          for n in names:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]=dict(status=r['status'],verified=r['verified_count'],requested=r['requested_count'])
+              for src in r['sources']:
+                  if src['status']=='verified':
+                      m=src['macho']
+                      assert m['cpu_type']==0x0100000c and m['platform_number']==(2 if os.environ['TARGET']=='ios' else 1)
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          assert all(v['status']=='passed' for v in summary.values()),summary
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: recorder-objcxx-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
