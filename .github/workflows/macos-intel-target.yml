@@ -1,0 +1,178 @@
+name: Experimental genuine macOS Intel 10.15 compile subset and native object identity
+on:
+  push:
+    paths: ['.github/workflows/macos-intel-target.yml', 'action.yml', 'scripts/**', 'compat/macos-appkit/**', 'compat/shared-public/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      CHECK_PLATFORM: macos
+      CHECK_TARGET_ARCH: x86_64
+      CHECK_DEPLOYMENT_TARGET: '10.15'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate target enum and genuine compiler identity
+        run: |
+          python3 - <<'PY'
+          import os,sys,subprocess
+          env=dict(os.environ,PYTHONPATH='scripts')
+          for platform,arch,version in [('ios','x86_64','15.0'),('macos','arm64','10.15'),('macos','x86_64','11.0'),('macos','amd64','10.15'),('macos','x86_64; false','10.15'),('macos','x86_64','010.15')]:
+              p=subprocess.run([sys.executable,'-c','import config'],env=dict(env,CHECK_PLATFORM=platform,CHECK_TARGET_ARCH=arch,CHECK_DEPLOYMENT_TARGET=version),capture_output=True,text=True)
+              assert p.returncode!=0,(platform,arch,version)
+          for platform,arch,version,expected in [('macos','x86_64','','x86_64-apple-macos10.15'),('macos','arm64','','arm64-apple-macos11.0'),('ios','arm64','','arm64-apple-ios15.0')]:
+              p=subprocess.run([sys.executable,'-c','import config; print(config.TARGET)'],env=dict(env,CHECK_PLATFORM=platform,CHECK_TARGET_ARCH=arch,CHECK_DEPLOYMENT_TARGET=version),capture_output=True,text=True,check=True)
+              assert p.stdout.strip()==expected,p.stdout
+          PY
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p intel-fixtures
+          cat > intel-fixtures/valid.m <<'EOF'
+          #include <TargetConditionals.h>
+          @import FlutterMacOS;
+          #if !defined(__x86_64__) || defined(__aarch64__) || !TARGET_OS_OSX || TARGET_OS_IOS || TARGET_OS_SIMULATOR || !TARGET_CPU_X86_64 || TARGET_CPU_ARM64
+          #error Incorrect actual Intel macOS target
+          #endif
+          _Static_assert(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ == 101500, "wrong compiler deployment");
+          _Static_assert(sizeof(void*) == 8 && sizeof(CGFloat)==8, "64-bit ABI");
+          _Static_assert(NSTextAlignmentCenter == 2 && NSTextAlignmentRight == 1, "Intel alignment ABI");
+          id<FlutterMessageCodec> codec(void) { return [FlutterStandardMessageCodec sharedInstance]; }
+          EOF
+          cat > intel-fixtures/invalid.m <<'EOF'
+          @import FlutterMacOS;
+          void invalid(void) { [FlutterStandardMessageCodec notARealCodecMethod]; }
+          EOF
+      - name: Genuine Intel target and architecture-specific AppKit fixture
+        uses: ./
+        with:
+          target-platform: macos
+          target-architecture: x86_64
+          deployment-target: '10.15'
+          compatibility-profile: macos-appkit
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: intel-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Genuine invalid native source must fail
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          target-architecture: x86_64
+          deployment-target: '10.15'
+          compatibility-profile: macos-appkit
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: intel-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Independently compile wrong CPU, platform and deployment objects and reject with production verifier
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import pathlib,json,subprocess,struct
+          from config import layout
+          from macho import macho
+          root=pathlib.Path('reports')
+          r=json.loads((root/'positive/report.json').read_text())
+          assert r['target']=='x86_64-apple-macos10.15',r
+          assert r['target_architecture']=='x86_64' and r['deployment_target']=='10.15',r
+          assert r['toolchain']['compiler_architecture_builtin']=='__x86_64__',r
+          assert r['toolchain']['compiler_minimum_macro']['__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__']==101500,r
+          actual=macho(root/'positive/001.o')
+          assert actual['cpu_type']==0x01000007 and actual['platform_number']==1 and actual['minimum_os']=='10.15.0',actual
+          n=json.loads((root/'negative/report.json').read_text())
+          assert n['sources'][0]['status']=='compile_error'
+          assert 'notARealCodecMethod' in (root/'negative/001.log').read_text()
+          out=root/'wrong-targets'
+          out.mkdir()
+          src=out/'sample.c'; src.write_text('int sample(void) { return 42; }\n')
+          clang=layout()[0]/'clang/bin/clang'
+          wrong=[('wrong-cpu','arm64-apple-macos11.0',0x0100000c,1,0x000b0000,'Expected x86_64'),('wrong-platform','x86_64-apple-ios15.0-simulator',0x01000007,7,0x000f0000,'LC_BUILD_VERSION'),('wrong-min','x86_64-apple-macos11.0',0x01000007,1,0x000b0000,'LC_BUILD_VERSION')]
+          rows=[]
+          for name,target,cpu,platform,minimum,reason in wrong:
+              obj=out/(name+'.o')
+              subprocess.run([str(clang),'-target',target,'-c',str(src),'-o',str(obj)],check=True)
+              d=obj.read_bytes(); magic,actual_cpu,_,kind,n,sz,_,_=struct.unpack_from('<8I',d)
+              assert (magic,actual_cpu,kind)==(0xfeedfacf,cpu,1)
+              p=32; versions=[]
+              for _ in range(n):
+                  cmd,size=struct.unpack_from('<II',d,p)
+                  if cmd==0x32: versions.append(struct.unpack_from('<II',d,p+8))
+                  p+=size
+              assert versions==[(platform,minimum)],(target,versions)
+              try: macho(obj)
+              except ValueError as ex:
+                  assert reason in str(ex),str(ex)
+                  rows.append(dict(target=target,cpu_type=cpu,platform=platform,minimum=minimum,rejected=str(ex)))
+              else: raise AssertionError('wrong target accepted: '+target)
+          (out/'rejected.json').write_text(json.dumps(rows,indent=2)+'\n')
+          print(json.dumps(rows,indent=2))
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_photo_manager
+          ref: 464abb67dbc34eed4f343a84f3b8dc3de9f39c7a
+          sparse-checkout: darwin
+          path: upstream/photo_manager
+          persist-credentials: false
+      - name: Original photo manager conversion implementation
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          target-architecture: x86_64
+          deployment-target: '10.15'
+          compatibility-profile: macos-appkit
+          sources: upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/PMConverter.m
+          include-dirs: upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/include/photo_manager
+          report-dir: reports/photo
+      - name: Download actual pinned sqflite source archive
+        run: |
+          mkdir -p upstream/sqflite_darwin
+          curl -fsSL --retry 2 --max-time 120 https://pub.dev/api/archives/sqflite_darwin-2.4.6.tar.gz -o sqflite.tar.gz
+          echo '6ef57df819b502e306d0b58ba6cb614952d294b825c003feba3c47764c20a825  sqflite.tar.gz' | sha256sum -c -
+          tar -xzf sqflite.tar.gz --no-same-owner --no-same-permissions -C upstream/sqflite_darwin
+      - name: Original sqflite plugin and native database implementation
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          target-architecture: x86_64
+          deployment-target: '10.15'
+          compatibility-profile: macos-appkit
+          sources: |
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqflitePlugin.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDatabase.m
+          include-dirs: upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin
+          report-dir: reports/sqflite
+      - name: Summarize actual original source coverage
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports'); summary={}
+          for name,expected in [('photo',1),('sqflite',2)]:
+              r=json.loads((p/name/'report.json').read_text())
+              assert r['requested_count']==expected,r
+              for src in r['sources']:
+                  if src['status']=='verified':
+                      m=src['macho']
+                      assert m['cpu_type']==0x01000007 and m['platform_number']==1 and m['minimum_os']=='10.15.0',m
+              summary[name]=dict(status=r['status'],verified=r['verified_count'],requested=expected)
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          assert all(v['status']=='passed' for v in summary.values()),summary
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: macos-intel-10.15-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
