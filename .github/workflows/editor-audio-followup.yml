@@ -1,0 +1,157 @@
+name: Focused exact public queue, AppKit text-image and AV metadata type checks
+on:
+  push:
+    paths: ['.github/workflows/editor-audio-followup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Genuine public queue and media declaration fixture
+        run: |
+          mkdir -p new-fixtures
+          cat > new-fixtures/valid.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import <AVFoundation/AVFoundation.h>
+          #include <TargetConditionals.h>
+          #include <dispatch/dispatch.h>
+          dispatch_queue_global_t global_queue(void) { return dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0); }
+          dispatch_queue_t base_queue(void) { return global_queue(); }
+          void metadata(id<AVPlayerItemMetadataOutputPushDelegate> d, AVPlayerItemMetadataOutput *o, NSArray<AVTimedMetadataGroup *> *g) {
+            if ([d respondsToSelector:@selector(metadataOutput:didOutputTimedMetadataGroups:fromPlayerItemTrack:)]) {
+              [d metadataOutput:o didOutputTimedMetadataGroups:g fromPlayerItemTrack:nil];
+            }
+          }
+          #if TARGET_OS_OSX
+          #import <AppKit/AppKit.h>
+          _Static_assert(sizeof(NSTextAlignment)==sizeof(NSInteger), "enum width");
+          _Static_assert(NSTextAlignmentLeft==0 && NSTextAlignmentCenter==1 && NSTextAlignmentRight==2, "ARM64 alignment ABI");
+          NSColor *color(void){return [NSColor colorWithRed:1 green:0 blue:0 alpha:1];}
+          NSFont *font(void){return [NSFont fontWithName:@"example" size:12];}
+          void align(NSMutableParagraphStyle *p){p.alignment=NSTextAlignmentCenter;}
+          #else
+          #import <ImageIO/ImageIO.h>
+          CFStringRef color_key(void){return kCGImageDestinationOptimizeColorForSharing;}
+          #endif
+          EOF
+          cat > new-fixtures/invalid.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          #include <dispatch/dispatch.h>
+          dispatch_queue_global_t invalid(dispatch_queue_t base) {return base;}
+          EOF
+      - name: Compile and verify actual positive platform declarations
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: new-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Reject base queue incorrectly returned as global subtype
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: new-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Require genuine negative diagnostic
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/negative')
+          r=json.loads((p/'report.json').read_text())
+          assert r['sources'][0]['status']=='compile_error',r
+          assert 'incompatible pointer types' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_image_editor
+          ref: 2d1d1943c4e38a2aea7c6823676c697baabe8e4c
+          sparse-checkout: image_editor_common/${{ matrix.target }}
+          path: upstream/editor
+          persist-credentials: false
+      - name: Previously failed iOS editor inputs only
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/editor/image_editor_common/ios/image_editor_common/Sources/image_editor_common/FIEPlugin.m
+            upstream/editor/image_editor_common/ios/image_editor_common/Sources/image_editor_common/FIMerger.m
+          include-dirs: |
+            upstream/editor/image_editor_common/ios/image_editor_common/Sources/image_editor_common
+            upstream/editor/image_editor_common/ios/image_editor_common/Sources/image_editor_common/include/image_editor_common
+          report-dir: reports/image-editor
+      - name: Original macOS editor registration, method handler, conversion and merge sources
+        if: matrix.target == 'macos'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: |
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/ImageEditorPlugin.m
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/FIEPlugin.m
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/FIConvertUtils.m
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/FIMerger.m
+          include-dirs: |
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/include/image_editor_common
+          report-dir: reports/image-editor
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ryanheise/just_audio
+          ref: 454a24cac1c39442009f9e18ceccceac8e53d4a8
+          sparse-checkout: just_audio/darwin
+          path: upstream/just-audio
+          persist-credentials: false
+      - name: Original just_audio native registration
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio/JustAudioPlugin.m
+          include-dirs: |
+            upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio
+            upstream/just-audio/just_audio/darwin/just_audio/Sources/just_audio/include/just_audio
+          report-dir: reports/just-audio
+      - name: Report actual selected source counts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports')
+          summary={}
+          for n in ['image-editor','just-audio']:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count')}
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: editor-audio-followup-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
