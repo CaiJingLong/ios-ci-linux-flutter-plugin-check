@@ -1,0 +1,124 @@
+name: Independent actual C DSP and C++20 camera FFI native source coverage
+on:
+  push:
+    paths: ['.github/workflows/dsp-camera-ffi-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dsp:
+    name: DSP C / ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ios, macos]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: src/pffft
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Actual original FFT engine compiled by FlutterRecorder native assets build hook
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          sources: upstream/recorder/src/pffft/pffft.c
+          include-dirs: upstream/recorder/src/pffft
+          report-dir: reports/dsp
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: dsp-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
+  camera:
+    name: Camera C++20 / macOS / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cpp-ffi-macos-${{ matrix.runner }}
+          run-id: 52716073305
+          github-token: ${{ github.token }}
+          path: staged
+      - name: Confirm exact staged configuration and C++20 fixture
+        run: |
+          echo "b2390ef3fc9b74ee8aa730c0b612b00cddc9346208098b2a245500706805956d  staged/libcxx-build/include/c++/v1/__config_site" | sha256sum -c -
+          mkdir -p cpp-fixtures
+          cat > cpp-fixtures/valid.cpp <<'EOF'
+          #include <span>
+          #if __cplusplus < 202002L
+          #error C++20 required
+          #endif
+          template<typename T> concept Small = sizeof(T) <= 8;
+          template<Small T> T first(std::span<T> v){return v.front();}
+          int check(std::span<int> v){return first(v);}
+          EOF
+      - name: Actual C++20 standard and genuine macOS object
+        uses: ./
+        with:
+          target-platform: macos
+          cxx-standard: '20'
+          sources: cpp-fixtures/valid.cpp
+          include-dirs: staged/libcxx-build/include/c++/v1
+          report-dir: reports/cxx20-positive
+      - name: Verify that the same source does not silently pass in default C++17 mode
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          cxx-standard: '17'
+          sources: cpp-fixtures/valid.cpp
+          include-dirs: staged/libcxx-build/include/c++/v1
+          report-dir: reports/cxx17-negative
+      - name: Check actual language-standard error
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/cxx17-negative')
+          r=json.loads((p/'report.json').read_text())
+          assert r['sources'][0]['status']=='compile_error',r
+          assert 'C++20 required' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: khoren93/flutter_zxing
+          ref: 3450ea3a8b08b899ed6efc4683f48b930c6a971b
+          sparse-checkout: native
+          path: upstream/zxing
+          persist-credentials: false
+      - name: Actual Flutter ZXing native frame processor original FFI source
+        uses: ./
+        with:
+          target-platform: macos
+          cxx-standard: '20'
+          sources: upstream/zxing/native/fzx_camera.cpp
+          include-dirs: |
+            staged/libcxx-build/include/c++/v1
+            upstream/zxing/native
+          report-dir: reports/zxing
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: zxing-camera-macos-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
