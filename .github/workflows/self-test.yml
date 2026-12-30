@@ -1,0 +1,83 @@
+name: Real iPhoneOS native subset self-test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    name: compile (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile real C, C++, ObjC, ObjC++ fixtures including public Flutter API
+        uses: ./
+        with:
+          sources: |
+            fixtures/fixture.c
+            fixtures/fixture.cpp
+            fixtures/fixture.m
+            fixtures/fixture.mm
+          report-dir: reports/fixture
+      - name: Check out exact public photo_manager plugin source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_photo_manager
+          ref: 464abb67dbc34eed4f343a84f3b8dc3de9f39c7a
+          path: upstream/photo_manager
+          persist-credentials: false
+      - name: Compile unmodified real photo_manager native subset
+        uses: ./
+        with:
+          sources: |
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/NSObject+SafeCheck.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/NSString+PM_COMMON.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/Reply.m
+          report-dir: reports/photo-manager
+      - name: Intentional compiler error must fail
+        id: broken
+        continue-on-error: true
+        uses: ./
+        with:
+          sources: fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Swift selection must fail explicitly
+        id: swift
+        continue-on-error: true
+        uses: ./
+        with:
+          sources: fixtures/unsupported.swift
+          report-dir: reports/swift
+      - name: Assert real failure modes and object counts
+        if: always()
+        env:
+          BROKEN: ${{ steps.broken.outcome }}
+          SWIFT: ${{ steps.swift.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os, json, pathlib
+          r = pathlib.Path('reports')
+          def read(name):
+              return json.loads((r/name/'report.json').read_text())
+          assert read('fixture')['verified_count']==4 and read('fixture')['status']=='passed'
+          assert read('photo-manager')['verified_count']==3 and read('photo-manager')['status']=='passed'
+          assert os.environ['BROKEN']=='failure'
+          assert read('negative')['sources'][0]['status']=='compile_error'
+          assert os.environ['SWIFT']=='failure'
+          assert read('swift')['sources'][0]['status']=='unsupported'
+          print('REAL POSITIVE / NEGATIVE / UNSUPPORTED ASSERTIONS PASSED')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: native-check-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14

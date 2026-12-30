@@ -1,0 +1,51 @@
+name: Linux Flutter iPhoneOS native compile subset
+description: Experimental real ARM64 iPhoneOS object checks using verified public compatibility headers, not an Xcode build
+inputs:
+  sources:
+    description: Newline-delimited workspace-relative .c/.cc/.cpp/.cxx/.m/.mm source paths. Swift and unknown inputs fail.
+    required: true
+  include-dirs:
+    description: Newline-delimited workspace-relative include directories
+    required: false
+    default: ""
+  report-dir:
+    description: New workspace-relative directory for object files, logs and report.json
+    required: false
+    default: ios-plugin-report
+  flutter-headers:
+    description: Workspace-relative include root containing Flutter/ headers (empty uses pinned Flutter 3.50.3 public headers)
+    required: false
+    default: ""
+  timeout-seconds:
+    description: Maximum time per source, 1-600 seconds
+    required: false
+    default: "120"
+  arc:
+    description: Enable Objective-C ARC (true/false)
+    required: false
+    default: "true"
+outputs:
+  report:
+    description: Workspace-relative JSON report path
+    value: ${{ steps.compile.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - name: Prepare pinned Linux compiler and compatibility headers
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
+      run: python3 -u "$ACTION_DIR/scripts/setup.py"
+    - name: Compile selected sources and verify device Mach-O
+      id: compile
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        CHECK_SOURCES: ${{ inputs.sources }}
+        CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
+        CHECK_REPORT_DIR: ${{ inputs.report-dir }}
+        USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
+        CHECK_TIMEOUT: ${{ inputs.timeout-seconds }}
+        CHECK_ARC: ${{ inputs.arc }}
+      run: python3 -u "$ACTION_DIR/scripts/compile.py"

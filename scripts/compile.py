@@ -1,0 +1,178 @@
+"""Real per-source Clang compile and native Mach-O target verification, never a linker."""
+import hashlib
+import json
+import os
+import pathlib
+import signal
+import struct
+import subprocess
+import time
+from config import ENGINE, TARGET, ISIM_VERSION, layout, workspace_path
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def macho(path):
+    data = path.read_bytes()
+    if len(data) < 32:
+        raise ValueError("Truncated Mach-O header")
+    magic, cpu, subtype, kind, n, size, flags, reserved = struct.unpack_from("<8I", data)
+    if (magic,cpu,kind) != (0xfeedfacf,0x0100000c,1):
+        raise ValueError("Expected ARM64 MH_OBJECT Mach-O")
+    if size > len(data)-32 or n > size//8:
+        raise ValueError("Invalid Mach-O load command region")
+    offset = 32
+    versions = []
+    for _ in range(n):
+        cmd, sz = struct.unpack_from("<II", data, offset)
+        if sz < 8 or offset+sz > 32+size:
+            raise ValueError("Invalid Mach-O load command")
+        if cmd == 0x32:
+            if sz < 24:
+                raise ValueError("Truncated LC_BUILD_VERSION")
+            _, _, plat, minos, sdk, tools = struct.unpack_from("<6I", data, offset)
+            versions.append((plat,minos))
+        offset += sz
+    if versions != [(2,0x000f0000)]:
+        raise ValueError(f"Expected one physical iOS 15.0 LC_BUILD_VERSION, got {versions}")
+    return {"platform":"iOS", "platform_number":2, "cpu":"arm64", "filetype":"MH_OBJECT",
+            "minimum_os":"15.0.0", "sha256":sha(path), "bytes":len(data)}
+
+def cpu_sample():
+    v = list(map(int,pathlib.Path("/proc/stat").read_text().splitlines()[0].split()[1:]))
+    return sum(v[:8]),v[3]+v[4]
+
+def run_live(argv, log, max_seconds, progress):
+    start = time.monotonic()
+    next_heartbeat = start+10
+    prev_cpu = cpu_sample()
+    pos = 0
+    timed_out = False
+    with log.open("wb") as writer, log.open("rb") as reader:
+        p = subprocess.Popen(argv, stdout=writer, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            while p.poll() is None:
+                # Prefix untrusted compiler diagnostics; they cannot become runner commands.
+                for line in reader.read().decode("utf-8","replace").splitlines():
+                    print("clang:",line,flush=True)
+                now = time.monotonic()
+                if now >= next_heartbeat:
+                    total,idle = cpu_sample()
+                    dt,di = total-prev_cpu[0],idle-prev_cpu[1]
+                    print(f"[heartbeat] {progress}; elapsed={now-start:.0f}s cpu_busy={100*(dt-di)/max(1,dt):.1f}%",flush=True)
+                    prev_cpu=(total,idle)
+                    next_heartbeat=now+10
+                if now-start >= max_seconds:
+                    timed_out=True
+                    os.killpg(p.pid,signal.SIGTERM)
+                    try:
+                        p.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid,signal.SIGKILL)
+                    break
+                time.sleep(0.25)
+            rc = p.wait()
+        finally:
+            if p.poll() is None:
+                os.killpg(p.pid,signal.SIGKILL)
+                p.wait()
+        for line in reader.read().decode("utf-8","replace").splitlines():
+            print("clang:",line,flush=True)
+    return rc, timed_out, round(time.monotonic()-start,3)
+
+def nonempty_lines(name):
+    return [x.strip() for x in os.environ.get(name,"").splitlines() if x.strip()]
+
+base, platform_name, clang_sha = layout()
+workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+out = workspace_path(os.environ["CHECK_REPORT_DIR"], exist=False)
+if out == workspace or out.exists():
+    raise ValueError("Report directory must be a new workspace-relative directory")
+out.mkdir(parents=True)
+report_file = out / "report.json"
+with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
+    f.write("report="+str(report_file.relative_to(workspace))+"\n")
+report = {"scope":"explicit compile-only native source subset", "target":TARGET,
+          "toolchain":json.loads((base/"verified.json").read_text()),
+          "flutter_header_engine":ENGINE, "flutter_headers_kind":"pinned public source headers",
+          "sources":[], "status":"failed"}
+def save():
+    report_file.write_text(json.dumps(report, indent=2)+"\n")
+try:
+    raw = nonempty_lines("CHECK_SOURCES")
+    if not raw or len(raw)!=len(set(raw)):
+        raise ValueError("Pass a non-empty list of distinct source paths")
+    sources = [workspace_path(x, directory=False) for x in raw]
+    include_dirs = [workspace_path(x,directory=True) for x in nonempty_lines("CHECK_INCLUDE_DIRS")]
+    timeout = int(os.environ["CHECK_TIMEOUT"])
+    if not 1<=timeout<=600:
+        raise ValueError("timeout-seconds must be between 1 and 600")
+    arc = os.environ["CHECK_ARC"]
+    if arc not in ("true","false"):
+        raise ValueError("arc must be true or false")
+    override = os.environ.get("USER_FLUTTER_HEADERS","")
+    flutter = workspace_path(override,directory=True) if override else base/"public-flutter-headers"/ENGINE
+    if override:
+        report["flutter_headers_kind"]="caller-supplied"
+        report["flutter_header_engine"]=None
+    sdk=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk"
+    clang_dir=base/"clang/bin"
+    langs={".c":"c",".cc":"c++",".cpp":"c++",".cxx":"c++",".m":"objective-c",".mm":"objective-c++"}
+    for idx,(label,src) in enumerate(zip(raw,sources),1):
+        record={"path":label,"source_sha256":sha(src),"status":"unsupported"}
+        report["sources"].append(record)
+        lang=langs.get(src.suffix.lower())
+        if not lang:
+            print(f"Unsupported source, not silently skipped: {label}",flush=True)
+            continue
+        is_cpp=lang in ("c++","objective-c++")
+        is_objc=lang in ("objective-c","objective-c++")
+        compiler=clang_dir/("clang++" if is_cpp else "clang")
+        obj=out/f"{idx:03d}.o"
+        log=out/f"{idx:03d}.log"
+        argv=[str(compiler),"-target",TARGET,"-isysroot",str(sdk),
+              "-F",str(sdk/"System/Library/Frameworks"), "-x",lang,
+              "-std=c++17" if is_cpp else "-std=gnu17",
+              "-Werror=return-type","-Werror=incompatible-pointer-types"]
+        if is_cpp:
+            # Never draw standard C++ headers from the Linux host. Supply valid
+            # target headers via explicit include directories if the source needs them.
+            argv += ["-nostdinc++"]
+        else:
+            argv += ["-Werror=implicit-function-declaration"]
+        if is_objc:
+            argv += ["-fblocks","-Werror=objc-method-access"]
+            if arc=="true":
+                argv+=["-fobjc-arc"]
+        argv += ["-I",str(flutter)]
+        for d in include_dirs:
+            argv+=["-I",str(d)]
+        argv+=["-c",str(src),"-o",str(obj)]
+        record.update(status="compile_error",log=log.name,compiler_argv=argv)
+        progress=f"source {idx}/{len(raw)}; objects verified={sum(r['status']=='verified' for r in report['sources'])}"
+        print(f"Compiling {label} [{progress}]",flush=True)
+        rc,timed_out,elapsed=run_live(argv,log,timeout,progress)
+        record.update(exit_code=rc,duration_seconds=elapsed)
+        if timed_out:
+            record["status"]="timeout"
+        elif rc==0:
+            try:
+                record.update(macho=macho(obj),status="verified",object=obj.name)
+                print(f"Verified physical ARM64 iOS Mach-O object: {label}",flush=True)
+            except (ValueError,struct.error,OSError) as exc:
+                record.update(status="invalid_object",error=str(exc))
+        if record["status"]!="verified":
+            obj.unlink(missing_ok=True)
+        save()
+    report["verified_count"]=sum(r["status"]=="verified" for r in report["sources"])
+    report["requested_count"]=len(raw)
+    if report["verified_count"]==len(raw):
+        report["status"]="passed"
+except Exception as exc:
+    report["error"]=str(exc)
+    print("Configuration/execution error:",exc,flush=True)
+finally:
+    save()
+print(f"RESULT {report['status']}: {report.get('verified_count',0)}/{len(report['sources'])} verified selected native source objects (not a link or app build)",flush=True)
+raise SystemExit(0 if report["status"]=="passed" else 1)

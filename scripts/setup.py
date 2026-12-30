@@ -1,0 +1,113 @@
+"""Download only fixed, hash-verified packages and public Flutter declarations."""
+import concurrent.futures
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+from config import (CLANG_REV, COMMON_HEADERS, ENGINE, IOS_HEADERS, ISIM_SHA,
+                    ISIM_VERSION, TARGET, layout, workspace_path)
+
+def run(argv, timeout=320):
+    subprocess.run(argv, check=True, timeout=timeout)
+
+def download(url, path):
+    print("Downloading", url, flush=True)
+    run(["curl", "--fail", "--location", "--show-error", "--retry", "2",
+         "--connect-timeout", "20", "--max-time", "240", "--output", str(path), url], 760)
+
+def sha256(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def require_digest(path, digest):
+    actual = sha256(path)
+    if actual != digest:
+        raise ValueError(f"SHA-256 mismatch: {path.name}: {actual}")
+
+base, platform_name, clang_sha = layout()
+stamp = base / "verified.json"
+if not stamp.is_file():
+    temp = pathlib.Path(tempfile.mkdtemp(prefix="ios-plugin-toolchain-", dir=base.parent))
+    try:
+        clang_zip = temp / "clang.zip"
+        isim_tar = temp / "isim.tar.gz"
+        download("https://chrome-infra-packages.appspot.com/dl/fuchsia/third_party/clang/"
+                 + platform_name + "/+/git_revision:" + CLANG_REV, clang_zip)
+        require_digest(clang_zip, clang_sha)
+        run(["unzip", "-q", str(clang_zip), "-d", str(temp / "clang")], 180)
+        clang_zip.unlink()
+        isim_name = "isim-" + ISIM_VERSION + "-linux-x86_64"
+        download("https://github.com/kolabs-dev/isim/releases/download/v" + ISIM_VERSION
+                 + "/" + isim_name + ".tar.gz", isim_tar)
+        require_digest(isim_tar, ISIM_SHA)
+        # The upstream public compatibility SDK is not an iPhoneOS SDK.
+        # Extract ONLY headers, never executable tools or OS implementation files.
+        run(["tar", "-xzf", str(isim_tar), "--no-same-owner", "--no-same-permissions",
+             "-C", str(temp), "--wildcards", "*/sdk/usr/include/*",
+             "*/sdk/System/Library/Frameworks/*/Headers/*"], 180)
+        isim_tar.unlink()
+        sdk = temp / isim_name / "sdk"
+        header = sdk / "usr/include/TargetConditionals.h"
+        original = header.read_text()
+        text = original
+        for name, v in [("TARGET_OS_SIMULATOR",0), ("TARGET_IPHONE_SIMULATOR",0),
+                        ("TARGET_CPU_ARM64",1), ("TARGET_CPU_X86_64",0), ("TARGET_OS_ISIM",0)]:
+            text, n = re.subn(r"(?m)^#define "+name+r" [01]$", f"#define {name} {v}", text)
+            if n != 1:
+                raise ValueError(f"Unexpected compatibility header definition for {name}")
+        original_sum = hashlib.sha256(original.encode()).hexdigest()
+        header.write_text(text)
+        clang = temp / "clang/bin/clang"
+        run([str(clang), "--version"], 15)
+        macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
+                                          "-x", "c", "-include", "TargetConditionals.h",
+                                          "-dM", "-E", "/dev/null"], text=True, timeout=20)
+        for name, value in (("TARGET_OS_SIMULATOR","0"),("TARGET_IPHONE_SIMULATOR","0"),
+                            ("TARGET_CPU_ARM64","1"),("TARGET_CPU_X86_64","0"),("TARGET_OS_ISIM","0")):
+            if not re.search(r"(?m)^#define "+name+r" "+value+r"$", macros):
+                raise ValueError(f"Preprocessor target macro verification failed: {name}")
+        (temp / "verified.json").write_text(json.dumps({
+            "target":TARGET,"host":platform_name,"clang_revision":CLANG_REV,
+            "clang_archive_sha256":clang_sha,"isim_version":ISIM_VERSION,
+            "isim_archive_sha256":ISIM_SHA, "target_conditionals_before_sha256":original_sum,
+            "target_conditionals_after_sha256":sha256(header)}, indent=2)+"\n")
+        temp.rename(base)
+    finally:
+        if temp.exists():
+            shutil.rmtree(temp)
+else:
+    print("Using verified toolchain already prepared in this runner job", flush=True)
+
+raw_headers = os.environ.get("USER_FLUTTER_HEADERS", "")
+if raw_headers:
+    path = workspace_path(raw_headers, directory=True)
+    if not (path / "Flutter").is_dir():
+        raise ValueError("Custom include root must contain a Flutter directory")
+else:
+    dest = base / "public-flutter-headers" / ENGINE / "Flutter"
+    dest.mkdir(parents=True, exist_ok=True)
+    def install_header(entry):
+        group, name, digest = entry
+        path = dest / name
+        def git_blob(p):
+            data = p.read_bytes()
+            return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+        if path.exists() and git_blob(path) == digest:
+            return
+        tmp = path.with_suffix(".tmp")
+        download("https://raw.githubusercontent.com/flutter/flutter/"+ENGINE+
+                 "/engine/src/flutter/shell/platform/darwin/"+group+"/framework/Headers/"+name, tmp)
+        if git_blob(tmp) != digest:
+            raise ValueError(f"Public Flutter header blob mismatch: {name}")
+        tmp.replace(path)
+    entries = [(group, name, sha) for group, headers in
+               (("ios",IOS_HEADERS),("common",COMMON_HEADERS)) for name,sha in headers.items()]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(install_header, entries))
+    print(f"Verified {len(entries)} actual public Flutter headers at {ENGINE}", flush=True)
+print("Toolchain and header preparation complete; no Apple SDK or OS implementation was installed.",
+      flush=True)
