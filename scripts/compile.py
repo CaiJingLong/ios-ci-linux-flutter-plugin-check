@@ -123,6 +123,8 @@ try:
         actual_files={str(p.relative_to(gn_headers)):sha(p) for p in gn_headers.rglob("*") if p.is_file() and p != gn_headers/"manifest.json"}
         if actual_files!=manifest["files"] or "libcxx/include/vector" not in actual_files or "libcxxabi/include/cxxabi.h" not in actual_files:
             raise ValueError("Staged GN public header file manifest mismatch")
+        gn_compat=pathlib.Path(os.environ["ACTION_DIR"])/"compat/ios-gn-cxx-public"
+        report["gn_cxx_public_declarations"]=[{"path":str(p.relative_to(gn_compat)),"sha256":sha(p)} for p in sorted(gn_compat.rglob('*.h'))]
         report["experimental_flutter_gn_cxx_headers"]={"path":gn_raw,"manifest_sha256":sha(gn_headers/"manifest.json"),"config_git_blob":blob,"assertion_handler_git_blob":handler_blob,"source_revisions":expected_revs,"abi_namespace":"__fl","vendor_libcxx_availability_annotations":False,"scope":"Flutter private ABI header compile-only, not Apple system libc++ compatibility"}
         print("Using exact public Flutter GN private __fl C++ header configuration; no Apple SDK or link/runtime proof.",flush=True)
     timeout = int(os.environ["CHECK_TIMEOUT"])
@@ -178,7 +180,7 @@ try:
             # target headers via explicit include directories if the source needs them.
             argv += ["-nostdinc++"]
             if gn_headers:
-                argv += ["-D_LIBCPP_DISABLE_AVAILABILITY=1","-fvisibility=hidden","-I",str(gn_headers/"config"),"-I",str(gn_headers/"libcxx/include"),"-I",str(gn_headers/"libcxxabi/include")]
+                argv += ["-D_LIBCPP_DISABLE_AVAILABILITY=1","-fvisibility=hidden","-I",str(gn_headers/"config"),"-I",str(gn_headers/"libcxx/include"),"-I",str(gn_headers/"libcxxabi/include"),"-I",str(gn_compat)]
         else:
             argv += ["-Werror=implicit-function-declaration"]
         if is_objc:
