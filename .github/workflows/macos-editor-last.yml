@@ -1,0 +1,45 @@
+name: Focused remaining original macOS image editor sources
+on:
+  push:
+    paths: ['.github/workflows/macos-editor-last.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_image_editor
+          ref: 2d1d1943c4e38a2aea7c6823676c697baabe8e4c
+          sparse-checkout: image_editor_common/macos
+          path: upstream/editor
+          persist-credentials: false
+      - name: Recompile only the two remaining selected source inputs
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: |
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/FIEPlugin.m
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/FIMerger.m
+          include-dirs: |
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common
+            upstream/editor/image_editor_common/macos/image_editor_common/Sources/image_editor_common/include/image_editor_common
+          report-dir: reports/mac-editor
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: mac-editor-last-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
