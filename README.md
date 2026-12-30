@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@main
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@26932b2bbc74cdd6b4e0039dbee9b69c24d9db37
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -36,7 +36,7 @@ jobs:
           path: ios-plugin-report
 ```
 
-Replace the source paths with the actual files in your plugin. **Pin this action to a reviewed immutable commit SHA** instead of `main` in production workflows. Use `ubuntu-24.04-arm` if you prefer an ARM64 Linux host; both hosts target iPhoneOS ARM64. Run normal macOS CI separately for integration, releases, and important native changes.
+Replace the source paths with the actual files in your plugin. This example pins the tested immutable implementation; update the SHA only after reviewing a newer validation result. Use `ubuntu-24.04-arm` if you prefer an ARM64 Linux host; both hosts target iPhoneOS ARM64. Run normal macOS CI separately for integration, releases, and important native changes.
 
 ## Scope and limits
 
@@ -74,3 +74,9 @@ The compiler receives direct argv, no arbitrary shell fragments or arbitrary com
 - CI checks unchanged real native source subset from FlutterCandies [photo_manager](https://github.com/fluttercandies/flutter_photo_manager/tree/464abb67dbc34eed4f343a84f3b8dc3de9f39c7a) at exact commit, plus C/C++/ObjC/ObjC++ fixtures, intentional compile-error and unsupported-Swift controls. Results must come from actual [workflow logs](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/workflows/self-test.yml).
 
 All upstream sources and their licenses remain in their original repositories. The self-test checks out the pinned photo_manager repository without modifying or republishing its files. This repository contains original checker code, not third-party framework implementations.
+
+## Verified baseline (2026-12-30)
+
+[Dual Linux CI](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52692324018) passed on Ubuntu x64 and ARM64. Each host created 4/4 fixture objects (C, C++, ObjC using the real FlutterStandardMessageCodec API, ObjC++) and 3/3 unmodified photo_manager helper objects: `NSObject+SafeCheck.m`, `NSString+PM_COMMON.m`, and `Reply.m`. The intentional undeclared identifier failed genuine Clang compilation; selecting Swift failed explicitly. Both positive/negative assertions passed. The artifacts contain the actual objects and JSON logs [x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52692324018/artifacts/18215079656) / [ARM64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52692324018/artifacts/18215608411).
+
+An additional independent [integration-header probe](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/workflows/native-plugin-probe.yml) tests the exact unmodified `ff_native_screenshot` native registration and Pigeon channel bridge at commit `74525b1426c1b5417ce39b6728923405d2f59a00`. This deliberately exercises the full Flutter umbrella header and UIKit compatibility; it may fail due incomplete public headers, independently from the baseline. A green compile is not a plugin link or device validation.

@@ -1,0 +1,36 @@
+name: ff_native_screenshot integration-header compatibility probe
+on:
+  push:
+    paths: ['.github/workflows/native-plugin-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check out exact unmodified ff_native_screenshot native code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/ff_native_screenshot
+          ref: 74525b1426c1b5417ce39b6728923405d2f59a00
+          path: upstream/ff_native_screenshot
+          persist-credentials: false
+      - name: Compile the genuine plugin and Pigeon channel bridge without Xcode
+        uses: ./
+        with:
+          sources: |
+            upstream/ff_native_screenshot/ios/Classes/FfNativeScreenshotPlugin.m
+            upstream/ff_native_screenshot/ios/Classes/ScreenshotApi.m
+          report-dir: integration-report
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ff-native-screenshot-compatibility-report
+          path: integration-report
+          if-no-files-found: warn
+          retention-days: 14

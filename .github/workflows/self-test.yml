@@ -1,6 +1,7 @@
 name: Real iPhoneOS native subset self-test
 on:
   push:
+    paths: ['action.yml', 'scripts/**', 'fixtures/**', '.github/workflows/self-test.yml']
   workflow_dispatch:
 permissions:
   contents: read
