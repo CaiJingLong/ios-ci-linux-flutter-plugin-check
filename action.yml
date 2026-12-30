@@ -5,6 +5,14 @@ inputs:
     description: Physical target platform (ios or macos); default ios
     required: false
     default: ios
+  deployment-target:
+    description: Optional iOS minimum target major.minor (13.0 to 27.9); default 15.0. ARM64 macOS remains 11.0.
+    required: false
+    default: ""
+  strict-availability:
+    description: Treat unguarded availability warnings as compiler errors (true/false)
+    required: false
+    default: "false"
   sources:
     description: Newline-delimited workspace-relative .c/.cc/.cpp/.cxx/.m/.mm source paths. Swift and unknown inputs fail.
     required: true
@@ -52,6 +60,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
       run: python3 -u "$ACTION_DIR/scripts/setup.py"
     - name: Compile selected sources and verify device Mach-O
@@ -60,6 +69,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         CHECK_SOURCES: ${{ inputs.sources }}
         CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
         CHECK_MODULE_MAPS: ${{ inputs.module-maps }}
@@ -69,4 +79,5 @@ runs:
         CHECK_TIMEOUT: ${{ inputs.timeout-seconds }}
         CHECK_CXX_STANDARD: ${{ inputs.cxx-standard }}
         CHECK_ARC: ${{ inputs.arc }}
+        CHECK_STRICT_AVAILABILITY: ${{ inputs.strict-availability }}
       run: python3 -u "$ACTION_DIR/scripts/compile.py"
