@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(strong) NSView *view;
 @end
 
+// Actual documented public termination notification external symbol only.
+FOUNDATION_EXPORT NSNotificationName NSApplicationWillTerminateNotification;
+
 // Public optional lifecycle notifications used by Flutter's registrar API.
 // This is an intentionally limited protocol declaration, not all AppKit APIs.
 @protocol NSApplicationDelegate <NSObject>
