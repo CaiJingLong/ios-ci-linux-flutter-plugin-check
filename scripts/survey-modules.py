@@ -14,19 +14,29 @@ root = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
 frameworks = sdk / "System/Library/Frameworks"
 out = root / "module-inputs"
 out.mkdir(exist_ok=True)
+profile = root/"compat"/("macos-appkit" if IS_MACOS else "flutter-umbrella")
 headers = {
-    "Foundation": frameworks/"Foundation.framework/Headers/Foundation.h",
-    FLUTTER_FRAMEWORK: base/"public-flutter-headers"/ENGINE/FLUTTER_FRAMEWORK/(FLUTTER_FRAMEWORK+".h"),
-    "AVFoundation": root/"compat/macos-appkit/AVFoundation/AVFoundation.h" if IS_MACOS else frameworks/"AVFoundation.framework/Headers/AVFoundation.h",
+    "Foundation": [frameworks/"Foundation.framework/Headers/Foundation.h"],
+    FLUTTER_FRAMEWORK: [profile/"prelude.h", base/"public-flutter-headers"/ENGINE/FLUTTER_FRAMEWORK/(FLUTTER_FRAMEWORK+".h")],
+    "AVFoundation": [frameworks/"CoreGraphics.framework/Headers/CoreGraphics.h", profile/"AVFoundation/AVFoundation.h"] if IS_MACOS else [frameworks/"AVFoundation.framework/Headers/AVFoundation.h"],
 }
-if not IS_MACOS:
-    headers["UIKit"] = frameworks/"UIKit.framework/Headers/UIKit.h"
-# Only known, actual header files. No module map if a required header is absent.
+if IS_MACOS:
+    headers["Cocoa"] = [frameworks/"Foundation.framework/Headers/Foundation.h", profile/"AppKit/AppKit.h"]
+else:
+    headers["UIKit"] = [frameworks/"UIKit.framework/Headers/UIKit.h"]
+# Clang builds a module in a separate preprocessor context. The opt-in
+# prelude must be imported INSIDE the Flutter module, not just by sources.
+# Wrapper headers import actual inputs, never redefine public APIs.
 manifest = {}
-for name, path in headers.items():
-    assert path.is_file(), path
-    manifest[name] = {"header": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-    print("Actual explicit module input:", name, manifest[name], flush=True)
-(out/"apple-survey.modulemap").write_text("".join(
-    "module "+name+" { header "+json.dumps(str(path))+" export * }\n" for name,path in headers.items()))
+module_lines = []
+for name, paths in headers.items():
+    for path in paths:
+        assert path.is_file(), path
+    wrapper = out/(name+"-survey.h")
+    wrapper.write_text("#pragma once\n"+"".join("#import "+json.dumps(str(p))+"\n" for p in paths))
+    manifest[name] = {"inputs": [{"header": str(p), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths],
+                      "wrapper_sha256": hashlib.sha256(wrapper.read_bytes()).hexdigest()}
+    print("Actual explicit module inputs:", name, manifest[name], flush=True)
+    module_lines.append("module "+name+" { header "+json.dumps(wrapper.name)+" export * }\n")
+(out/"apple-survey.modulemap").write_text("".join(module_lines))
 (out/"apple-survey-manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
