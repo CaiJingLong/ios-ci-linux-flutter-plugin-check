@@ -2,6 +2,8 @@
 
 A reusable GitHub composite Action for **compile-only checks of explicitly selected native iOS or macOS plugin translation units**, using ordinary Linux x64 or ARM64 runners when macOS runners are congested. It uses the same general approach validated in [ios-ci-linux-lab](https://github.com/CaiJingLong/ios-ci-linux-lab). A successful run means Clang really generated valid ARM64 iPhoneOS, opt-in ARM64 iOS Simulator, or ARM64/Intel macOS relocatable Mach-O objects (as selected), **not** that Xcode could build or run your plugin.
 
+**[Compatibility matrix and pilot guide](docs/compatibility-matrix.md)** — one consolidated, versioned index of original source groups and verified device/Simulator/macOS ARM/Intel source counts, required opt-in lanes, known blockers and exact dual-host run links. Start there to choose a source-only CI pilot; the detailed sections below preserve chronological experimental evidence and provenance.
+
 ## Quick start
 
 In your own plugin repository, add a workflow such as:
