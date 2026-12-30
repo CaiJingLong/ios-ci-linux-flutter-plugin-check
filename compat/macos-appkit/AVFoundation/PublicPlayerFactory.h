@@ -37,7 +37,13 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 + (instancetype)playerWithPlayerItem:(nullable AVPlayerItem *)item;
 @end
 // Public AVPlayerLayer inherits CALayer. This subset is declaration-only.
-#import <QuartzCore/QuartzCore.h>
+// The existing iOS-origin QuartzCore umbrella imports UIKit; never use it
+// for macOS. These selected documented public signatures have no implementation.
+@interface CALayer : NSObject
+- (void)addSublayer:(CALayer *)layer;
+- (void)removeFromSuperlayer;
+@end
+FOUNDATION_EXPORT CFTimeInterval CACurrentMediaTime(void);
 @interface AVPlayerLayer : CALayer
 + (instancetype)playerLayerWithPlayer:(AVPlayer *)player;
 @end
