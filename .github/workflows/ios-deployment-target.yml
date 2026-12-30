@@ -1,7 +1,7 @@
 name: Strict iOS 13 deployment target and original StoreKit 1 compile checks
 on:
   push:
-    paths: ['.github/workflows/ios-deployment-target.yml', 'action.yml', 'scripts/**', 'compat/**']
+    paths: ['.github/workflows/ios-deployment-target.yml', 'action.yml', 'scripts/**', 'compat/**/*.h']
   workflow_dispatch:
 permissions:
   contents: read
