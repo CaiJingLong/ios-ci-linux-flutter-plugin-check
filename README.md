@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@81013c28b2bd989db7e0194a1d4bf6187466ed30
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@673a86edbe31a7e98b63013a1134ff578c67694f
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -111,7 +111,7 @@ Adapt the two source paths to your plugin. Only this specific native source set 
 The actual macOS target is implemented independently from the iOS target. The checker invokes pinned Clang with `arm64-apple-macos11.0`, verifies target preprocessing (`TARGET_OS_OSX=1`, `TARGET_OS_IOS=0`, `TARGET_OS_IPHONE=0`) and checks every actual object for macOS `LC_BUILD_VERSION` platform **1**, CPU ARM64, deployment 11.0. It downloads genuine `FlutterMacOS` platform headers and common headers from the pinned public Flutter sources, not iOS headers renamed to macOS. `macos-appkit` supplements only the measured public AppKit declaration subset. No proprietary SDK, binary OS implementations, symbol stubs, or Swift target modules are supplied.
 
 ```yaml
-- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@81013c28b2bd989db7e0194a1d4bf6187466ed30
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@673a86edbe31a7e98b63013a1134ff578c67694f
   with:
     target-platform: macos
     compatibility-profile: macos-appkit
@@ -183,3 +183,5 @@ The [initial four-way survey](https://github.com/CaiJingLong/ios-ci-linux-flutte
 | [permission_handler_apple](https://github.com/Baseflow/flutter-permission-handler/tree/e2326598065ec5d6d505fa113b7a33e13d982223/permission_handler_apple) | 0/1 → **1/1** | — |
 
 The second batch reaches **6/6 selected iOS registration sources** and **2/2 selected macOS registration sources**, across independent verified runs. This is not a full count of each plugin's implementation; for network_info and permission_handler in particular, provider/strategy implementation files were not all selected. Real public CoreBluetooth header use on macOS, precise external Foundation/Bluetooth declarations, public network CF declarations and actual netinet headers, and actual permission strategy/util include directories account for the measured improvements. No app receipt, network information, radio or permission behavior was accessed or implemented. The macOS view still excludes UIKit.
+
+Latest unchanged-code regression: [iOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52713251889) and [macOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52713251765) both passed on both Linux hosts after the precise public header metadata correction. The current quick-start pin is the subsequent tested diagnostic code revision, not the documentation-only branch head. Full Xcode builds remain authoritative.
