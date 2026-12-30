@@ -1,0 +1,47 @@
+name: Actual iOS network provider and C gateway parser source coverage
+on:
+  push:
+    paths: ['.github/workflows/network-provider-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercommunity/plus_plugins
+          ref: 907994b0e52c2c11ae2f2ccc08d0658e1c73dbaf
+          sparse-checkout: packages/network_info_plus/network_info_plus/ios
+          path: upstream/network
+          persist-credentials: false
+      - name: Original data, network provider and C gateway code (compile only, no real network access)
+        uses: ./
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/FPPNetworkInfo.m
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/FPPCaptiveNetworkInfoProvider.m
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/FPPHotspotNetworkInfoProvider.m
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/getgateway.c
+          include-dirs: |
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus
+            upstream/network/packages/network_info_plus/network_info_plus/ios/network_info_plus/Sources/network_info_plus/include/network_info_plus
+          report-dir: reports/providers
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: network-providers-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
