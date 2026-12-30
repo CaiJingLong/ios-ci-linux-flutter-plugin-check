@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@673a86edbe31a7e98b63013a1134ff578c67694f
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@75f8cefba25cc837b088509169c15b8a8c20ad09
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -45,7 +45,7 @@ Replace the source paths with the actual files in your plugin. This example pins
 | C, C++, Objective-C, Objective-C++ source syntax/type checking | Real Clang object generation, for explicitly selected source files and available compatible headers |
 | ARM64 target identification | Validates MH_OBJECT ARM64 CPU, LC_BUILD_VERSION platform 2 (iOS 15.0) or 1 (macOS 11.0) for every object |
 | Flutter native APIs | Genuine public Flutter or FlutterMacOS headers from a pinned Flutter engine source revision, or caller-supplied Flutter include root |
-| C/C++ standard library | Available public C headers only; C++ standard-library users must supply compatible target headers (no Linux host STL) |
+| C/C++ standard library | Public C headers; experimental macOS C++ consumer support verified using official LLVM CMake-generated target libc++ headers supplied as explicit include dirs (no Linux host STL). iOS libc++ generation remains blocked. |
 | Swift | **Unsupported and fails explicitly** when selected |
 | CocoaPods / SwiftPM / Xcode project settings / dependency module discovery | Not resolved or validated; explicit caller-supplied Clang module maps for Objective-C/Objective-C++ are supported for selected compatible headers |
 | Apple frameworks | Compatibility declarations are incomplete; absent/mismatched declarations can cause false positives or false negatives compared with Xcode |
@@ -62,6 +62,7 @@ Nor does it test Flutter/Dart code; run `flutter analyze` and `flutter test` ind
 - `module-maps`: optional newline-delimited workspace-relative explicit `.modulemap` files for Objective-C/Objective-C++; only opt-in modules are enabled, implicit module-map discovery is disabled, and every map SHA-256 is recorded. Header/module dependencies must be valid and supplied by the caller; this does not resolve CocoaPods or SPM or verify their original module graph.
 - `report-dir`: a new workspace-relative directory (default `ios-plugin-report`).
 - `compatibility-profile`: optional public header-forwarding and narrow public declaration adapter for the real Flutter umbrella header; defaults to `none`. Set `flutter-umbrella` for iOS or `macos-appkit` for macOS only if your selected Objective-C/Objective-C++ sources need the measured public compatibility profile. Its adapter file hashes are included in the report.
+- `cxx-standard`: finite enum `11`, `14`, `17`, `20`, or `23` (default `17`), applies to C++/Objective-C++. The numeric selection is recorded and passed as the exact Clang language standard; no arbitrary flags.
 - `timeout-seconds`: per-source time limit (default 120, range 1 to 600).
 - `arc`: enable Objective-C ARC (default true).
 
@@ -111,7 +112,7 @@ Adapt the two source paths to your plugin. Only this specific native source set 
 The actual macOS target is implemented independently from the iOS target. The checker invokes pinned Clang with `arm64-apple-macos11.0`, verifies target preprocessing (`TARGET_OS_OSX=1`, `TARGET_OS_IOS=0`, `TARGET_OS_IPHONE=0`) and checks every actual object for macOS `LC_BUILD_VERSION` platform **1**, CPU ARM64, deployment 11.0. It downloads genuine `FlutterMacOS` platform headers and common headers from the pinned public Flutter sources, not iOS headers renamed to macOS. `macos-appkit` supplements only the measured public AppKit declaration subset. No proprietary SDK, binary OS implementations, symbol stubs, or Swift target modules are supplied.
 
 ```yaml
-- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@673a86edbe31a7e98b63013a1134ff578c67694f
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@75f8cefba25cc837b088509169c15b8a8c20ad09
   with:
     target-platform: macos
     compatibility-profile: macos-appkit
@@ -185,3 +186,27 @@ The [initial four-way survey](https://github.com/CaiJingLong/ios-ci-linux-flutte
 The second batch reaches **6/6 selected iOS registration sources** and **2/2 selected macOS registration sources**, across independent verified runs. This is not a full count of each plugin's implementation; for network_info and permission_handler in particular, provider/strategy implementation files were not all selected. Real public CoreBluetooth header use on macOS, precise external Foundation/Bluetooth declarations, public network CF declarations and actual netinet headers, and actual permission strategy/util include directories account for the measured improvements. No app receipt, network information, radio or permission behavior was accessed or implemented. The macOS view still excludes UIKit.
 
 Latest unchanged-code regression: [iOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52713251889) and [macOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52713251765) both passed on both Linux hosts after the precise public header metadata correction. The current quick-start pin is the subsequent tested diagnostic code revision, not the documentation-only branch head. Full Xcode builds remain authoritative.
+
+## Further media and native FFI measurements
+
+### macOS PhotosUI / AVAsset
+
+The [focused independent media split-header probe](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52716267047) at `ed76483359c4d65cb1f84e9bc881df664270c2fc` compiled both previously unresolved original photo_manager macOS source files `PMPlugin.m` and `PMCacheContainer.m` on both Linux hosts. Combined with the earlier unchanged 8/10 selected macOS inputs, all ten selected original sources have now produced real macOS objects (**10/10 cumulative**, not an all-files plugin build; the remaining earlier iOS result stays 9/10, no altered source or invented SDK feature macros). The targeted profile declares the real public macOS NSView-based PHLivePhotoView and documented AVAsset CMTime duration APIs rather than importing the iOS UIKit-dependent umbrella. The positive public superclass/property fixture passed, and a deliberately nonexistent AVAsset method failed. The macOS view continues to exclude UIKit. See [public declaration provenance](compat/macos-appkit/README.md).
+
+### Official generated libc++ headers — experimental macOS only
+
+- [Initial four-way LLVM probe](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52714840081): the official CMake iOS platform checker correctly rejected this public compatibility directory because it is not an authentic iOS SDK. This limitation has not been circumvented. The macOS CMake path progressed to real runtime-header configuration.
+- [Official macOS generated-header stage](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52716073305): exact upstream LLVM source `07d67299a15ce03b053736e2d31a668ee0576987`, real target compiler, official `generate-cxx-headers`, full generated public libc++ header trees retained with upstream license. The first consumer compile failed because two existing public compatibility headers independently define the same anonymous union `mbstate_t`. The exact duplicate was replaced by forwarding to its original public split header, retaining 128-byte size and 8-byte alignment (verified fixture, before/after hashes recorded); no C++ ABI, runtime or host STL fabricated.
+- [Independent staged consumer](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52716714238): replayed the earlier generated public header artifacts without repeating CMake, SHA-256 archive check matched exact immutable artifacts [x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52716073305/artifacts/18225562966), [ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52716073305/artifacts/18225473159). Both contain identical generated `__config_site` SHA-256 `b2390ef3fc9b74ee8aa730c0b612b00cddc9346208098b2a245500706805956d`. Real C++ `std::vector`, `std::string`, `std::optional` generated verified ARM64 macOS object (1/1), nonexistent vector method genuinely failed (0/1). This checks only compilation against the generated open-source headers, never linking a C++ runtime.
+- [Independent modern C++20 and DSP survey](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52718167777): genuine `std::span` and language concept fixture passes C++20 on both Linux hosts; the same source fails C++17, verifying actual standard selection. Original C DSP source passes four target/host combinations below.
+- [Shared locale dependency follow-up](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52718985232), implementation `75f8cefba25cc837b088509169c15b8a8c20ad09`: real `std::ostringstream`, `std::locale`, public `nl_langinfo_l`, exact BSD uint aliases/keys fixture plus **two actual previously failing FFI C++ sources** pass on both Linux hosts. The optional [macOS C++ public declaration supplement](compat/macos-cxx-public/README.md) provides only documented public locale and BSD type declarations, reuses the real public compatibility xlocale functions and the same generated libc++ header artifacts. It is not injected by default and has no runtime implementations. Artifacts [x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52718985232/artifacts/18228015321) / [ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52718985232/artifacts/18226828627).
+
+| Actual native FFI source (unchanged) | iOS x64/ARM hosts | macOS x64/ARM hosts |
+|---|---:|---:|
+| [FlutterRecorder 2.2.0](https://github.com/alnitak/flutter_recorder/tree/04c96b41dd52e04ef7ea2b3de44fefb0dd376425) original PFFFT C DSP engine `src/pffft/pffft.c` built by native assets hook | **1/1 per host** | **1/1 per host** |
+| Same FlutterRecorder analyzer C++ source, actual atomics, chrono, algorithms | no iOS libc++ proof | **1/1 per host** |
+| Same FlutterRecorder filter C++ source, actual bundled original SpeexDSP public headers | no iOS libc++ proof | 0/1 → **1/1 per host** |
+| Same FlutterRecorder Apple-specific miniaudio Objective-C++ backend | untested with iOS libc++ | **0/1**; broad CoreMIDI, pthread and further genuine OS dependency coverage missing (targeted run [52717657377](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52717657377)) |
+| [Flutter ZXing 5.0.0-beta.2](https://github.com/khoren93/flutter_zxing/tree/3450ea3a8b08b899ed6efc4683f48b930c6a971b), original C++20 native camera frame processor `native/fzx_camera.cpp` (not the complete ZXing engine) | no iOS libc++ proof | 0/1 → **1/1 per host** |
+
+The action allows the caller to explicitly supply the generated public header include directory and the optional narrow public type supplement. The reference workflow downloads a trusted immutable prior artifact from this very repository and verifies its exact generated config; nothing from the host's Linux C++ library is used. No portable artifact availability guarantee beyond documented retention, no binary linking or Dart code-assets bundling test, no real device recording/decoding tested. The C++ artifact stage and consumer workflow are independent, to avoid repeated toolchain preparation when exploring source coverage.
