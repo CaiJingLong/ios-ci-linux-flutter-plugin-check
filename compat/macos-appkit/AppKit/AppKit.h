@@ -7,7 +7,7 @@
 #else
 #import <Foundation/Foundation.h>
 NS_ASSUME_NONNULL_BEGIN
-@class NSApplication, NSMenu, NSWindow, NSView, NSColor;
+@class NSApplication, NSMenu, NSWindow, NSView, NSColor, CALayer;
 
 // Actual documented public superclass chain, required so Clang can
 // typecheck the unmodified FlutterViewController subclass declaration.
@@ -16,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 // Actual public NSView superclass; narrow type declaration, no view methods.
 @interface NSView : NSResponder
+@property(strong,nullable) CALayer *layer;
 @end
 // Public NSWorkspace class and selected URL-opening declaration only.
 @interface NSWorkspace : NSObject
