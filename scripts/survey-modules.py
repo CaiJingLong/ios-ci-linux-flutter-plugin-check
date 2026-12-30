@@ -18,7 +18,7 @@ profile = root/"compat"/("macos-appkit" if IS_MACOS else "flutter-umbrella")
 headers = {
     "Foundation": [frameworks/"Foundation.framework/Headers/Foundation.h"],
     FLUTTER_FRAMEWORK: [profile/"prelude.h", base/"public-flutter-headers"/ENGINE/FLUTTER_FRAMEWORK/(FLUTTER_FRAMEWORK+".h")],
-    "AVFoundation": [frameworks/"CoreGraphics.framework/Headers/CoreGraphics.h", profile/"AVFoundation/AVFoundation.h"] if IS_MACOS else [frameworks/"AVFoundation.framework/Headers/AVFoundation.h"],
+    "AVFoundation": [frameworks/"CoreGraphics.framework/Headers/CoreGraphics.h", profile/"AVFoundation/AVFoundation.h"] if IS_MACOS else [profile/"AVFoundationSurvey.h"],
 }
 if IS_MACOS:
     headers["Cocoa"] = [frameworks/"Foundation.framework/Headers/Foundation.h", profile/"AppKit/AppKit.h"]
