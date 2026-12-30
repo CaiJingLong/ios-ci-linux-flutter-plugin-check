@@ -17,6 +17,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Actual public NSView superclass; narrow type declaration, no view methods.
 @interface NSView : NSResponder
 @end
+// Public NSWorkspace class and selected URL-opening declaration only.
+@interface NSWorkspace : NSObject
+@property(class,readonly,strong) NSWorkspace *sharedWorkspace;
+- (BOOL)openURL:(NSURL *)url;
+@end
 @interface NSViewController : NSResponder
 @property(strong) NSView *view;
 @end
