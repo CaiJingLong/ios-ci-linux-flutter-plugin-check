@@ -1,6 +1,6 @@
-# Linux Flutter iPhoneOS plugin compile checker (experimental)
+# Linux Flutter iOS/macOS native plugin compile checker (experimental)
 
-A reusable GitHub composite Action for **compile-only checks of explicitly selected native iOS plugin translation units**, using ordinary Linux x64 or ARM64 runners when macOS runners are congested. It uses the same general approach validated in [ios-ci-linux-lab](https://github.com/CaiJingLong/ios-ci-linux-lab). A successful run means Clang really generated valid physical-device ARM64 iPhoneOS relocatable Mach-O objects, **not** that Xcode could build or run your plugin.
+A reusable GitHub composite Action for **compile-only checks of explicitly selected native iOS or macOS plugin translation units**, using ordinary Linux x64 or ARM64 runners when macOS runners are congested. It uses the same general approach validated in [ios-ci-linux-lab](https://github.com/CaiJingLong/ios-ci-linux-lab). A successful run means Clang really generated valid ARM64 iPhoneOS or macOS relocatable Mach-O objects (as selected), **not** that Xcode could build or run your plugin.
 
 ## Quick start
 
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@ced7687fdec15dbe4743c6373695b432edd7a003
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@81013c28b2bd989db7e0194a1d4bf6187466ed30
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -43,8 +43,8 @@ Replace the source paths with the actual files in your plugin. This example pins
 | Check | This action |
 | --- | --- |
 | C, C++, Objective-C, Objective-C++ source syntax/type checking | Real Clang object generation, for explicitly selected source files and available compatible headers |
-| ARM64 physical iPhoneOS target identification | Validates MH_OBJECT CPU, LC_BUILD_VERSION platform 2 and iOS 15.0 deployment target for every object |
-| Flutter native APIs | Genuine public Flutter headers from a pinned Flutter engine source revision, or caller-supplied Flutter include root |
+| ARM64 target identification | Validates MH_OBJECT ARM64 CPU, LC_BUILD_VERSION platform 2 (iOS 15.0) or 1 (macOS 11.0) for every object |
+| Flutter native APIs | Genuine public Flutter or FlutterMacOS headers from a pinned Flutter engine source revision, or caller-supplied Flutter include root |
 | C/C++ standard library | Available public C headers only; C++ standard-library users must supply compatible target headers (no Linux host STL) |
 | Swift | **Unsupported and fails explicitly** when selected |
 | CocoaPods / SwiftPM / Xcode project settings / module maps and `@import` | Not resolved or validated; choose independent sources and supply lawful compatible include dirs |
@@ -55,11 +55,12 @@ Nor does it test Flutter/Dart code; run `flutter analyze` and `flutter test` ind
 
 ## Inputs and reports
 
+- `target-platform`: `ios` (default, ARM64 iPhoneOS 15.0) or `macos` (ARM64 macOS 11.0). Separate prepared target header views and separate immutable target identity checks.
 - `sources` (required): newline-delimited explicit workspace-relative paths to .c/.cc/.cpp/.cxx/.m/.mm sources. Selected Swift or other unsupported files must fail. An empty list is an error; it never silently passes.
 - `include-dirs`: newline-delimited workspace-relative include directories; add ordinary plugin-local or verified dependency headers as needed.
-- `flutter-headers`: optional workspace-relative folder containing the `Flutter/` include subtree. Use this with headers corresponding to your project's Flutter release. Default is a publicly available header set pinned to Flutter 3.50.3 engine source. The supplied headers are not a linked Flutter.framework.
+- `flutter-headers`: optional workspace-relative folder containing the `Flutter/` include subtree. Use this with headers corresponding to your project's Flutter release. Default is publicly available platform-specific Flutter/FlutterMacOS headers pinned to the Flutter 3.50.3 engine source. Supply the corresponding `Flutter/` or `FlutterMacOS/` include subtree when overriding. The supplied headers are not a linked Flutter.framework.
 - `report-dir`: a new workspace-relative directory (default `ios-plugin-report`).
-- `compatibility-profile`: optional public header-forwarding and narrow public declaration adapter for the real Flutter umbrella header; defaults to `none`. Set `flutter-umbrella` only if your selected Objective-C/Objective-C++ sources need this measured compatibility profile. Its adapter file hashes are included in the report.
+- `compatibility-profile`: optional public header-forwarding and narrow public declaration adapter for the real Flutter umbrella header; defaults to `none`. Set `flutter-umbrella` for iOS or `macos-appkit` for macOS only if your selected Objective-C/Objective-C++ sources need the measured public compatibility profile. Its adapter file hashes are included in the report.
 - `timeout-seconds`: per-source time limit (default 120, range 1 to 600).
 - `arc`: enable Objective-C ARC (default true).
 
@@ -70,7 +71,7 @@ The compiler receives direct argv, no arbitrary shell fragments or arbitrary com
 - Flutter engine revision `95122026668d749d712dbdb069255e7385e5029f` — actual public source header files pinned by their Git blob IDs.
 - Flutter upstream pinned Linux Clang 24 revision `07d67299a15ce03b053736e2d31a668ee0576987` — verified host-specific ZIP SHA-256.
 - [isim](https://github.com/kolabs-dev/isim) v0.36.0 public compatibility package — verified SHA-256; extracts only its public headers, no runtime or prebuilt object libraries. Limited target-condition macro corrections are explicit and checked by the compiler preprocessor. The default checker has no other header adaptations. The opt-in [`flutter-umbrella` profile](compat/flutter-umbrella/README.md) adds only the documented, measured public-header forwarding and declaration supplement, versioned separately from the prepared SDK.
-- Target fixed to `arm64-apple-ios15.0` (not the Linux host, not simulator).
+- Fixed actual compiler target `arm64-apple-ios15.0` or `arm64-apple-macos11.0` (not Linux and not a simulator). macOS target view retains only the 21 measured shared framework header directories from the iOS-origin public compatibility SDK; UIKit is deliberately absent. The optional narrow [`macos-appkit` profile](compat/macos-appkit/README.md) provides explicitly documented public declarations; this is **not** an authentic macOS SDK.
 - Toolchain downloads are independent from plugin compilation. Within a runner job the prepared inputs are reused; each check writes its own clean report and artifacts. No engine build required.
 - CI checks unchanged real native source subset from FlutterCandies [photo_manager](https://github.com/fluttercandies/flutter_photo_manager/tree/464abb67dbc34eed4f343a84f3b8dc3de9f39c7a) at exact commit, plus C/C++/ObjC/ObjC++ fixtures, intentional compile-error and unsupported-Swift controls. Results must come from actual [workflow logs](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/workflows/self-test.yml).
 
@@ -103,3 +104,43 @@ Example for a plugin that directly imports the Flutter umbrella header:
 ```
 
 Adapt the two source paths to your plugin. Only this specific native source set has been proven to compile under this profile; other plugins may require unsupported framework headers, dependencies, Swift, CocoaPods, SwiftPM or real Xcode settings. A physical iPhoneOS Mach-O object is **not** a linked Flutter plugin, a signed app, a passing macOS build, or a proven actual-device result. Keep the authoritative macOS build/integration test for protected branches/releases.
+
+## macOS native source checking
+
+The actual macOS target is implemented independently from the iOS target. The checker invokes pinned Clang with `arm64-apple-macos11.0`, verifies target preprocessing (`TARGET_OS_OSX=1`, `TARGET_OS_IOS=0`, `TARGET_OS_IPHONE=0`) and checks every actual object for macOS `LC_BUILD_VERSION` platform **1**, CPU ARM64, deployment 11.0. It downloads genuine `FlutterMacOS` platform headers and common headers from the pinned public Flutter sources, not iOS headers renamed to macOS. `macos-appkit` supplements only the measured public AppKit declaration subset. No proprietary SDK, binary OS implementations, symbol stubs, or Swift target modules are supplied.
+
+```yaml
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@81013c28b2bd989db7e0194a1d4bf6187466ed30
+  with:
+    target-platform: macos
+    compatibility-profile: macos-appkit
+    sources: |
+      macos/Classes/MyPlugin.m
+    report-dir: macos-native-report
+```
+
+Replace the source path. Both Ubuntu x64 and ARM64 hosts produce the same target platform/CPU (arm64 macOS); separate x86_64 macOS output is not yet supported. Pure Swift remains explicitly unsupported. The authoritative macOS SDK build remains necessary for Xcode/CocoaPods/SwiftPM integration, complete AppKit/API checks, linking and runtime validation.
+
+### Real plugin capacity survey, 2026-12-30
+
+Version/commit are pinned and upstream sources unchanged. The first [four-way survey](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098814) measured actual source-object coverage on x64/ARM64 Linux for both device targets. A focused [follow-up investigation](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698178946) added measured public declarations/forwarders for media/Foundation/SQLite-adjacent APIs; it rechecked only photo_manager and sqflite_darwin. **Each count below was identical on both Linux host architectures**. Counts are selected original native source inputs, not package quality or link success. A red survey means at least one real source cannot compile under this environment; reports show per-source status and diagnostic, not all checks falsely green.
+
+| Actual package/source | iOS first → follow-up | macOS first → follow-up | Measured result/remaining limitation |
+|---|---:|---:|---|
+| [photo_manager 3.13.0](https://pub.dev/packages/photo_manager) at [464abb67…](https://github.com/fluttercandies/flutter_photo_manager/tree/464abb67dbc34eed4f343a84f3b8dc3de9f39c7a) | 8/10 → **9/10** | 7/10 → **8/10** | Real plugin registration, result handler, converter, file, SHA256, logging, image conversion, Photos filtering; iOS also AVAsset split-header cache source. Remaining iOS PMPlugin has selector/SDK-version branch coverage gap; macOS PMPlugin imports unavailable PhotosUI and PMCacheContainer's iOS-origin AVFoundation umbrella imports UIKit deliberately excluded from macOS view. |
+| [sqflite_darwin 2.4.6](https://pub.dev/packages/sqflite_darwin/versions/2.4.6), exact [pub archive](https://pub.dev/api/archives/sqflite_darwin-2.4.6.tar.gz) SHA256 `6ef57df819b502e306d0b58ba6cb614952d294b825c003feba3c47764c20a825` | 0/8 → **8/8** | 0/8 → **8/8** | All eight production Objective-C translation units compiled, including native plugin registration, SQLite database/result/queue/operation code. Prior blockers were genuine public `__deprecated_msg`, `uint`, missing Foundation selectors and HFS declarations. No SQLite linking/database behavior tested. |
+| [flutter_image_compress_common 1.2.0](https://pub.dev/packages/flutter_image_compress_common), [c5c27636…](https://github.com/fluttercandies/flutter_image_compress/tree/c5c27636ef973e7e460622d48af9d96a7ec2cfdd) | **3/5** (first survey) | — | Real ImageCompressPlugin registration, UIImage+scale, CompressListHandler passed. Other two require modules (`@import`), genuine SDWebImage/SDWebImageWebPCoder dependencies and more CoreImage/ImageIO coverage. Not re-run for unrelated header changes. |
+| [flutter_webrtc](https://pub.dev/packages/flutter_webrtc), source manifest 1.8.0 at [22ee120e…](https://github.com/flutter-webrtc/flutter-webrtc/tree/22ee120e6fe44e00267b03bfb55012b35c15245e), genuine ObjC++ FlutterRTCAudioSink.mm | **0/1** | **0/1** | iOS missing genuine WebRTC/WebRTC.h external dependency; macOS first fails iOS-origin AVFoundation compatibility umbrella importing UIKit. These aren't proven upstream plugin defects; no WebRTC stand-ins or guessed API definitions. |
+| [path_provider_foundation 2.5.1](https://pub.dev/packages/path_provider_foundation/versions/2.5.1), [eda03017…](https://github.com/flutter/packages/tree/eda03017e13a606d062c8a4fb675b214ff56bed9/packages/path_provider/path_provider_foundation), genuine Swift PathProviderPlugin | **unsupported** | **unsupported** | Actual `.swift` source selected on both targets and explicitly rejected without silently passing; Swift target compiler/runtime/modules not established. Latest 2.6.1 is Dart/FFI rather than this historical native Swift implementation. |
+
+The table excludes example projects/tests. It deliberately labels compile-only source coverage; it does not establish runtime, full plugin binary, CocoaPods/SPM, framework linker compatibility or API availability equivalence. User can run the full survey manually or the focused source survey separately, instead of repeating unrelated probes.
+
+First survey artifacts: [iOS x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098814/artifacts/18217974226) / [iOS ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098814/artifacts/18217688012), [macOS x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098814/artifacts/18219150071) / [macOS ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098814/artifacts/18217694728).
+
+Follow-up actual per-source reports & objects: [iOS x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698178946/artifacts/18219595080) / [iOS ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698178946/artifacts/18218652051), [macOS x64](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698178946/artifacts/18217479815) / [macOS ARM](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698178946/artifacts/18219450328). The shared public declaration supplement is documented in [`compat/shared-public`](compat/shared-public/README.md). It uses no OS implementations; the public header inputs remain immutable and the per-profile added files are independently hashed.
+
+### macOS target and declaration ABI regression evidence
+
+[Final macOS regression 52698506335](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698506335) at `81013c28b2bd989db7e0194a1d4bf6187466ed30` is green on both Ubuntu x64 and ARM64: **5/5 actual ARM64 macOS objects per host** including C target macro test, genuine FlutterMacOS ObjC registration, ObjC++ registration API fixture, public AppKit image enum/method fixture, and Objective-C++ fixture referencing public external symbols. Pinned `llvm-nm` verifies the actual undefined external symbol names `_NSFileTypeForHFSTypeCode`, `_NSHFSTypeCodeFromFileType`, `_NSImageCompressionFactor` are unmangled C linkage. These are declarations only; no system symbols are provided or linked. Nonexistent Flutter registrar method and intentionally wrong iOS-only platform fixture still fail genuine Clang compilation. [x64 artifacts](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698506335/artifacts/18219680445) / [ARM artifacts](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698506335/artifacts/18219496107).
+
+No regression: [iOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52697098754) both hosts 7/7 verified, [iOS umbrella/contact declaration checks](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52698179039) both hosts pass real ff_native_screenshot 2/2 plus notification fixture and intentional error control. The focused plugin counts above were measured at `a9bee43418004021f667189d01d1d0758279fa76`; the newer macOS-only declaration fix retains actual C linkage and was independently checked in the dedicated macOS self-test, not by needlessly repeating the already validated whole survey. To re-run the focused survey on a later ref, dispatch it manually.
