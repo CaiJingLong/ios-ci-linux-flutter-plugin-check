@@ -19,3 +19,17 @@ There are no reimplemented notification classes, delegate callbacks, or notifica
 - `sys/cdefs.h`: prefer existing header, otherwise forward to [isim's public _isim_cdefs.h](https://github.com/kolabs-dev/isim/blob/v0.36.0/isim/sdk-src/usr/include/_isim_cdefs.h). Its scope is only the declaration helpers implemented by that compatibility SDK, not the full Darwin SDK.
 - `UIUserNotificationSettings` and `UILocalNotification`: public deprecated [UIKit types](https://developer.apple.com/documentation/uikit/uiusernotificationsettings?language=objc), [UILocalNotification](https://developer.apple.com/documentation/uikit/uilocalnotification?language=objc); forward-declare only these class names (no object layout, properties or methods) for Flutter protocol pointer arguments.
 - `NS_EXTENSION_UNAVAILABLE_IOS`: retain the extension availability restriction using the Clang public availability attribute when the compatibility header does not already define the macro. See Apple's [app extension restrictions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/ExtensionOverview.html) and LLVM [Clang attributes](https://clang.llvm.org/docs/AttributeReference.html#availability). No empty macro.
+
+## Public UIKit, Foundation and notification service declarations
+
+The new `ServicesSupplement.h` supplies only measured public declarations. It does not implement OS behavior. The public iOS target is fixed at iOS 15.0: the legacy `UI_USER_INTERFACE_IDIOM()` macro forwards to the documented equivalent current-device property (valid from iOS 3.2 onward).
+
+Sources:
+- [UI_USER_INTERFACE_IDIOM](https://developer.apple.com/documentation/uikit/ui_user_interface_idiom%28%29?language=objc) and [UIDevice.userInterfaceIdiom](https://developer.apple.com/documentation/uikit/uidevice/userinterfaceidiom?language=objc).
+- [NSBundle bundleWithURL:](https://developer.apple.com/documentation/foundation/bundle/init(url:)-a2t0?language=objc), [NSURL last path component](https://developer.apple.com/documentation/foundation/nsurl), [NSUserDefaults stringArrayForKey:](https://developer.apple.com/documentation/foundation/userdefaults/stringarray(forkey:)?language=objc).
+- [UILocalNotification public class](https://developer.apple.com/documentation/uikit/uilocalnotification), [alertBody](https://developer.apple.com/documentation/uikit/uilocalnotification/alertbody?language=objc), [presentLocalNotificationNow:](https://developer.apple.com/documentation/uikit/uiapplication/presentlocalnotificationnow(_:)?language=objc). The deprecated availability remains present, not hidden.
+- [UNCalendarNotificationTrigger factory](https://developer.apple.com/documentation/usernotifications/uncalendarnotificationtrigger/init(datematching:repeats:)?language=objc).
+- [CGRectCreateDictionaryRepresentation](https://developer.apple.com/documentation/coregraphics/cgrectcreatedictionaryrepresentation(_:)?language=objc), C linkage and retained CF ownership.
+- The actual [isim Availability.h](https://github.com/kolabs-dev/isim/blob/v0.36.0/isim/sdk-src/usr/include/Availability.h) implements availability attributes but omits the legacy `macosx(...)` spelling. Its alias forwards to the existing `macos(...)` implementation, preserving the Clang availability attribute rather than suppressing it.
+
+No SDK-level macros are inflated; unknown availability or ABI remains a failure. See the actual service survey logs in the root README.
