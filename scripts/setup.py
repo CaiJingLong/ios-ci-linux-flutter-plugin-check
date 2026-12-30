@@ -93,6 +93,22 @@ if not stamp.is_file():
                 "symbol":"UIApplicationOpenNotificationSettingsURLString",
                 "introduced_before":"16.0","introduced_after":"15.4",
                 "before_sha256":before_hash,"after_sha256":sha256(metadata)})
+        if IS_MACOS:
+            # Both public compatibility headers currently spell the exact same
+            # Darwin union typedef. Use the original split header (pragma once)
+            # instead of declaring a second anonymous union. No layout change.
+            wide = sdk/"usr/include/wchar.h"
+            split = sdk/"usr/include/sys/_types/_mbstate_t.h"
+            before = wide.read_text()
+            duplicate = "typedef union { char __mbstate8[128]; long long _mbstateL; } __mbstate_t;\ntypedef __mbstate_t mbstate_t;"
+            if before.count(duplicate)!=1 or split.read_text().count(duplicate)!=1:
+                raise ValueError("Unexpected public mbstate_t declarations")
+            before_hash = sha256(wide)
+            wide.write_text(before.replace(duplicate,"#include <sys/_types/_mbstate_t.h>"))
+            corrections.append({"path":str(wide.relative_to(sdk)),
+                "symbol":"mbstate_t","kind":"deduplicate identical public type declaration using original split header",
+                "before_sha256":before_hash,"after_sha256":sha256(wide),
+                "original_split_sha256":sha256(split)})
         clang = temp / "clang/bin/clang"
         run([str(clang), "--version"], 15)
         macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
