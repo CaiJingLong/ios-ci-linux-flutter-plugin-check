@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from config import (CLANG_REV, COMMON_HEADERS, ENGINE, IOS_HEADERS, ISIM_SHA,
-                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS,
+                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS, DEPLOYMENT_TARGET,
                     MACOS_SHARED_FRAMEWORKS, MACOS_HEADERS, FLUTTER_FRAMEWORK,
                     layout, workspace_path)
 
@@ -132,8 +132,14 @@ if not stamp.is_file():
         for name, value in TARGET_MACROS.items():
             if not re.search(r"(?m)^#define "+name+r" "+str(value)+r"$", macros):
                 raise ValueError(f"Preprocessor target macro verification failed: {name}")
+        major, minor = map(int, DEPLOYMENT_TARGET.split("."))
+        min_version_macro = "__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__" if IS_MACOS else "__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__"
+        numeric_minimum = major*10000 + minor*100
+        if not re.search(r"(?m)^#define "+min_version_macro+r" "+str(numeric_minimum)+r"$", macros):
+            raise ValueError("Compiler minimum deployment macro mismatch: " + min_version_macro)
         (temp / "verified.json").write_text(json.dumps({
             "target":TARGET,"target_platform":TARGET_PLATFORM,"target_macros":TARGET_MACROS,
+            "deployment_target":DEPLOYMENT_TARGET,"compiler_minimum_macro":{min_version_macro:numeric_minimum},
             "compatibility_sdk_origin":"public isim iOS-origin headers, not Apple SDK",
             "shared_framework_headers":frameworks,"host":platform_name,"clang_revision":CLANG_REV,
             "clang_archive_sha256":clang_sha,"isim_version":ISIM_VERSION,
