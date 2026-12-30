@@ -1,0 +1,105 @@
+name: Reusable public Action consumer smoke
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/pinned-consumer-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  actual-caller:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 12
+    steps:
+      # The workspace is the plugin itself, not the checker. GitHub must download
+      # the public composite Action via its immutable uses reference.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/ff_native_screenshot
+          ref: 74525b1426c1b5417ce39b6728923405d2f59a00
+          persist-credentials: false
+      - name: Verify independent caller checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 74525b1426c1b5417ce39b6728923405d2f59a00
+          git diff --exit-code
+          test -f ios/Classes/FfNativeScreenshotPlugin.m
+          test -f ios/Classes/ScreenshotApi.m
+          test ! -e action.yml
+      - name: Use immutable hosted Action exactly as an external caller
+        id: good
+        uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@8a6d3f731059b577e572f55a56ba5b9793edf6a5
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: |
+            ios/Classes/FfNativeScreenshotPlugin.m
+            ios/Classes/ScreenshotApi.m
+          report-dir: caller-native-report
+      - name: Write isolated invalid source without modifying upstream source
+        shell: bash
+        run: |
+          mkdir -p caller-test-fixtures
+          cat > caller-test-fixtures/invalid.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          void invalidSource(void) { [NSObject notAnActualCallerSelector]; }
+          EOF
+      - name: Verify a single invalid source fails the entire selected-set gate
+        id: invalid
+        continue-on-error: true
+        uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@8a6d3f731059b577e572f55a56ba5b9793edf6a5
+        with:
+          compatibility-profile: flutter-umbrella
+          sources: |
+            ios/Classes/FfNativeScreenshotPlugin.m
+            caller-test-fixtures/invalid.m
+          report-dir: caller-negative-report
+      - name: Verify hosted action outputs, true source identity, and real failure gate
+        if: always()
+        shell: bash
+        env:
+          GOOD: ${{ steps.good.outcome }}
+          INVALID: ${{ steps.invalid.outcome }}
+          GOOD_OUTPUT: ${{ steps.good.outputs.report }}
+          BAD_OUTPUT: ${{ steps.invalid.outputs.report }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          root=pathlib.Path.cwd()
+          def check(name):
+              p=root/name/'report.json'
+              data=json.loads(p.read_text())
+              assert data['target']=='arm64-apple-ios15.0', data
+              assert data['target_environment']=='native', data
+              for r in data['sources']:
+                  assert r['source_sha256']==hashlib.sha256((root/r['path']).read_bytes()).hexdigest()
+                  if r['status']=='verified':
+                      assert (p.parent/r['object']).is_file()
+                      assert r['macho']['platform']=='iOS' and r['macho']['minimum_os']=='15.0.0', r
+              return data
+          a=check('caller-native-report')
+          b=check('caller-negative-report')
+          assert os.environ['GOOD']=='success' and os.environ['GOOD_OUTPUT']=='caller-native-report/report.json'
+          assert os.environ['INVALID']=='failure' and os.environ['BAD_OUTPUT']=='caller-negative-report/report.json'
+          assert a['status']=='passed' and a['verified_count']==a['requested_count']==2, a
+          assert b['status']=='failed' and b['verified_count']==1 and b['requested_count']==2, b
+          assert b['sources'][0]['status']=='verified' and b['sources'][1]['status']=='compile_error', b
+          error=(root/'caller-negative-report'/b['sources'][1]['log']).read_text()
+          assert 'notAnActualCallerSelector' in error and 'error:' in error
+          print("PASS: real external pinned Action, 2/2 original sources, aggregate fails at 1/2 with real compiler error; report outputs and source SHA checked")
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: pinned-remote-consumer-${{ matrix.runner }}
+          path: |
+            caller-native-report
+            caller-negative-report
+            LICENSE
+          retention-days: 14
