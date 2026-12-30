@@ -1,0 +1,58 @@
+name: Focused native audio C++ followup using staged generated public headers
+on:
+  push:
+    paths: ['.github/workflows/cxx-ffi-audio-followup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cpp-ffi-macos-${{ matrix.runner }}
+          run-id: 52716073305
+          github-token: ${{ github.token }}
+          path: staged
+      - name: Confirm exact previous C++ configuration
+        run: |
+          echo "b2390ef3fc9b74ee8aa730c0b612b00cddc9346208098b2a245500706805956d  staged/libcxx-build/include/c++/v1/__config_site" | sha256sum -c -
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alnitak/flutter_recorder
+          ref: 04c96b41dd52e04ef7ea2b3de44fefb0dd376425
+          sparse-checkout: |
+            src
+            macos/include
+          path: upstream/recorder
+          persist-credentials: false
+      - name: Compile only unresolved original native audio translation units
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: |
+            upstream/recorder/src/filters/filters.cpp
+            upstream/recorder/src/flutter_recorder_miniaudio_objc.mm
+          include-dirs: |
+            staged/libcxx-build/include/c++/v1
+            upstream/recorder/src
+            upstream/recorder/macos/include
+          report-dir: cpp-reports/recorder
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: cpp-audio-followup-${{ matrix.runner }}
+          path: cpp-reports
+          if-no-files-found: warn
+          retention-days: 14
