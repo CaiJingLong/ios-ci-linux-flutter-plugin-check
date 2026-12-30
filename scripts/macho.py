@@ -1,7 +1,7 @@
 """Validate only genuine thin native relocatable Mach-O objects."""
 import hashlib
 import struct
-from config import MACHO_CPU, MACHO_PLATFORM, MACHO_MINIMUM_OS, TARGET_ARCH, MINIMUM_OS, PLATFORM_LABEL
+from config import MACHO_CPU, MACHO_PLATFORM, MACHO_MINIMUM_OS, TARGET_ARCH, MINIMUM_OS, PLATFORM_LABEL, TARGET_ENVIRONMENT
 
 def macho(path):
     data = path.read_bytes()
@@ -31,5 +31,5 @@ def macho(path):
     if versions != [(MACHO_PLATFORM,MACHO_MINIMUM_OS)]:
         raise ValueError(f"Expected one {PLATFORM_LABEL} {MINIMUM_OS} LC_BUILD_VERSION, got {versions}")
     return {"platform":PLATFORM_LABEL, "platform_number":MACHO_PLATFORM,
-            "cpu":TARGET_ARCH, "cpu_type":cpu, "filetype":"MH_OBJECT",
+            "cpu":TARGET_ARCH, "cpu_type":cpu, "target_environment":TARGET_ENVIRONMENT, "filetype":"MH_OBJECT",
             "minimum_os":MINIMUM_OS, "sha256":hashlib.sha256(data).hexdigest(), "bytes":len(data)}
