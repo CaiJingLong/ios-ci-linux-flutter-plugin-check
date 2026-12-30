@@ -1,6 +1,6 @@
 # Linux Flutter iOS/macOS native plugin compile checker (experimental)
 
-A reusable GitHub composite Action for **compile-only checks of explicitly selected native iOS or macOS plugin translation units**, using ordinary Linux x64 or ARM64 runners when macOS runners are congested. It uses the same general approach validated in [ios-ci-linux-lab](https://github.com/CaiJingLong/ios-ci-linux-lab). A successful run means Clang really generated valid ARM64 iPhoneOS or macOS relocatable Mach-O objects (as selected), **not** that Xcode could build or run your plugin.
+A reusable GitHub composite Action for **compile-only checks of explicitly selected native iOS or macOS plugin translation units**, using ordinary Linux x64 or ARM64 runners when macOS runners are congested. It uses the same general approach validated in [ios-ci-linux-lab](https://github.com/CaiJingLong/ios-ci-linux-lab). A successful run means Clang really generated valid ARM64 iPhoneOS or ARM64/Intel macOS relocatable Mach-O objects (as selected), **not** that Xcode could build or run your plugin.
 
 ## Quick start
 
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@d9f11b34c9ce49ddbf95fffc5ee59cd6d796ffe5
+      - uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@a52149724e98f6381ea3e7ab70d2dae113115130
         with:
           sources: |
             ios/Classes/MyPlugin.m
@@ -43,7 +43,7 @@ Replace the source paths with the actual files in your plugin. This example pins
 | Check | This action |
 | --- | --- |
 | C, C++, Objective-C, Objective-C++ source syntax/type checking | Real Clang object generation, for explicitly selected source files and available compatible headers |
-| ARM64 target identification | Validates MH_OBJECT ARM64 CPU, LC_BUILD_VERSION platform 2 (iOS default 15.0, selectable minimum) or 1 (macOS 11.0) for every object |
+| Native target identification | Validates MH_OBJECT CPU (ARM64 or opt-in x86_64 macOS), LC_BUILD_VERSION platform 2 (iOS default 15.0, selectable minimum) or 1 (ARM64 macOS 11.0 / Intel macOS 10.15) for every object |
 | Flutter native APIs | Genuine public Flutter or FlutterMacOS headers from a pinned Flutter engine source revision, or caller-supplied Flutter include root |
 | C/C++ standard library | Public C headers; experimental macOS C++ consumer support verified using official LLVM CMake-generated target libc++ headers supplied as explicit include dirs (no Linux host STL). iOS libc++ generation remains blocked. |
 | Swift | **Unsupported and fails explicitly** when selected |
@@ -55,8 +55,9 @@ Nor does it test Flutter/Dart code; run `flutter analyze` and `flutter test` ind
 
 ## Inputs and reports
 
-- `target-platform`: `ios` (default, ARM64 iPhoneOS 15.0) or `macos` (ARM64 macOS 11.0). Separate prepared target header views and separate immutable target identity checks.
-- `deployment-target`: optional canonical iOS major.minor target minimum (13.0–27.9 experimental compiler range), defaults to 15.0; macOS remains ARM64 11.0 only.
+- `target-platform`: `ios` (default, ARM64 iPhoneOS 15.0) or `macos` (default ARM64 macOS 11.0; experimental Intel macOS 10.15). Separate prepared target header views and exact target identity checks.
+- `target-architecture`: `arm64` (default for both platforms), or `x86_64` (opt-in macOS only, never an iOS simulator).
+- `deployment-target`: optional canonical iOS major.minor target minimum (13.0–27.9 experimental compiler range), defaults to 15.0; macOS supports fixed ARM64 11.0 or Intel 10.15 according to the selected architecture.
 - `strict-availability`: `true` enables Clang unguarded availability errors; `false` (default) keeps the prior baseline. See the deployment diagnostic lane below.
 - `sources` (required): newline-delimited explicit workspace-relative paths to .c/.cc/.cpp/.cxx/.m/.mm sources. Selected Swift or other unsupported files must fail. An empty list is an error; it never silently passes.
 - `include-dirs`: newline-delimited workspace-relative include directories; add ordinary plugin-local or verified dependency headers as needed.
@@ -75,7 +76,7 @@ The compiler receives direct argv, no arbitrary shell fragments or arbitrary com
 - Flutter engine revision `95122026668d749d712dbdb069255e7385e5029f` — actual public source header files pinned by their Git blob IDs.
 - Flutter upstream pinned Linux Clang 24 revision `07d67299a15ce03b053736e2d31a668ee0576987` — verified host-specific ZIP SHA-256.
 - [isim](https://github.com/kolabs-dev/isim) v0.36.0 public compatibility package — verified SHA-256; extracts only its public headers, no runtime or prebuilt object libraries. Limited target-condition macro corrections are explicit and checked by the compiler preprocessor. The default checker also applies the documented exact public UIKit notification URL availability metadata correction. The opt-in [`flutter-umbrella` profile](compat/flutter-umbrella/README.md) adds only the documented, measured public-header forwarding and declaration supplement, versioned separately from the prepared SDK.
-- Default actual compiler target `arm64-apple-ios15.0` (optional explicit iOS minimum) or `arm64-apple-macos11.0` (not Linux and not a simulator). macOS target view retains only the measured shared framework header directories from the iOS-origin public compatibility SDK; UIKit is deliberately absent. The optional narrow [`macos-appkit` profile](compat/macos-appkit/README.md) provides explicitly documented public declarations; this is **not** an authentic macOS SDK.
+- Default actual compiler target `arm64-apple-ios15.0` (optional explicit iOS minimum) or `arm64-apple-macos11.0`; optional experimentally verified `x86_64-apple-macos10.15` (not Linux and not a simulator). macOS target view retains only the measured shared framework header directories from the iOS-origin public compatibility SDK; UIKit is deliberately absent. The optional narrow [`macos-appkit` profile](compat/macos-appkit/README.md) provides explicitly documented public declarations; this is **not** an authentic macOS SDK.
 - Toolchain downloads are independent from plugin compilation. Within a runner job the prepared inputs are reused; each check writes its own clean report and artifacts. No engine build required.
 - CI checks unchanged real native source subset from FlutterCandies [photo_manager](https://github.com/fluttercandies/flutter_photo_manager/tree/464abb67dbc34eed4f343a84f3b8dc3de9f39c7a) at exact commit, plus C/C++/ObjC/ObjC++ fixtures, intentional compile-error and unsupported-Swift controls. Results must come from actual [workflow logs](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/workflows/self-test.yml).
 
@@ -114,7 +115,7 @@ Adapt the two source paths to your plugin. Only this specific native source set 
 The actual macOS target is implemented independently from the iOS target. The checker invokes pinned Clang with `arm64-apple-macos11.0`, verifies target preprocessing (`TARGET_OS_OSX=1`, `TARGET_OS_IOS=0`, `TARGET_OS_IPHONE=0`) and checks every actual object for macOS `LC_BUILD_VERSION` platform **1**, CPU ARM64, deployment 11.0. It downloads genuine `FlutterMacOS` platform headers and common headers from the pinned public Flutter sources, not iOS headers renamed to macOS. `macos-appkit` supplements only the measured public AppKit declaration subset. No proprietary SDK, binary OS implementations, symbol stubs, or Swift target modules are supplied.
 
 ```yaml
-- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@d9f11b34c9ce49ddbf95fffc5ee59cd6d796ffe5
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@a52149724e98f6381ea3e7ab70d2dae113115130
   with:
     target-platform: macos
     compatibility-profile: macos-appkit
@@ -268,10 +269,10 @@ The previously verified [original FlutterBluePlusPlugin.m](https://github.com/ch
 
 ## Deployment minimum and strict availability diagnostic lane
 
-The action now accepts the optional `deployment-target` input and `strict-availability`. Deployment-stage independently tested code pin was `4d0eaf2c12c73d93709fff8c62534e35241031ad`. Current independently tested code pin: `d9f11b34c9ce49ddbf95fffc5ee59cd6d796ffe5`.
+The action now accepts the optional `deployment-target` input and `strict-availability`. Deployment-stage independently tested code pin was `4d0eaf2c12c73d93709fff8c62534e35241031ad`. The shared-Foundation-stage independently tested code pin was `d9f11b34c9ce49ddbf95fffc5ee59cd6d796ffe5`. Current independently tested code pin: `a52149724e98f6381ea3e7ab70d2dae113115130`.
 
 ```yaml
-- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@d9f11b34c9ce49ddbf95fffc5ee59cd6d796ffe5
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@a52149724e98f6381ea3e7ab70d2dae113115130
   with:
     target-platform: ios
     deployment-target: '13.0'
@@ -280,7 +281,7 @@ The action now accepts the optional `deployment-target` input and `strict-availa
     sources: ios/Classes/MyPlugin.m
 ```
 
-- Default iOS remains 15.0; default ARM64 macOS remains 11.0. For explicit iOS minimum selection, the checker accepts canonical major.minor in its experimental 13.0–27.9 target range. This is a bounded compiler-target input, not a promise that every version exists or that those SDK headers are available. macOS accepts no different ARM64 minimum (10.15 is not an ARM64 target). Invalid/malformed versions are rejected before downloads; no shell interpolation.
+- Default iOS remains 15.0; default ARM64 macOS remains 11.0. For explicit iOS minimum selection, the checker accepts canonical major.minor in its experimental 13.0–27.9 target range. This is a bounded compiler-target input, not a promise that every version exists or that those SDK headers are available. macOS accepts no different ARM64 minimum (10.15 is not an ARM64 target); the separate Intel opt-in is documented below. Invalid/malformed versions are rejected before downloads; no shell interpolation.
 - `strict-availability` defaults to false, intentionally separate from the existing compile baseline. Opt in to actual Clang unguarded-availability diagnostics as errors. This can catch availability mistakes for declarations that have accurate public availability metadata; incomplete metadata means false negatives remain possible. The prepared target is used consistently, its exact compiler minimum macro is verified, and every generated object must have exactly one LC_BUILD_VERSION with the expected platform and minimum. Report includes target, minimum, strict selection and actual verified object metadata. Custom minimum target preparation uses a distinct target cache to preserve provenance.
 - The [strict iOS 13 dual-host pilot](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52729349801) independently ran all six selected original StoreKit 1 fallback sources together; **6/6 passed on both hosts**. Compiler macro `130000`, each actual Mach-O minimum 13.0.0/platform 2, positive iOS 15.4 API guarded by @available and negative same API without the guard (actual unguarded-availability-new error) were asserted. Genuine Flutter codec positive/negative and invalid input checks passed their expectations. The dedicated workflow reruns on action/scripts/compatibility implementation changes, but not documentation-only changes.
 - [Default iOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52729253120) and [default macOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52729253003) are both green at that deployment-stage pin. The pilot is a compile-only diagnostic signal, not evidence that future or past Apple SDK versions, linking, App Store transactions or runtime behavior are supported.
@@ -296,4 +297,27 @@ The [four-way original source survey](https://github.com/CaiJingLong/ios-ci-linu
 
 Initial auth implementation errors: iOS missing the public Foundation `NS_SWIFT_DISABLE_ASYNC` macro, macOS missing a public-compatible LocalAuthentication framework. The [focused iOS auth retest](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52730019602) passed the unchanged real implementation on both Linux hosts after adding the actual Clang [swift_async(none) attribute](https://clang.llvm.org/docs/AttributeReference.html#swift-async) within the shared Foundation supplement, preserving the import exclusion attribute rather than defining it away. The positive attribute fixture also passed. A shared-header symlink editing regression was detected before any source compilation and corrected; the same shared header path is used and the strict iOS 13 pilot [retested green](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52729987459) (6/6 per host). The macOS LocalAuthentication implementation remains blocked. Both Linux hosts gave identical results. Compile-only, no documents, local authentication, biometric sensor, user identity or permission data was accessed or exercised. The genuine Flutter imported positive/negative tests passed expected behavior. Historical package versions are measured source targets, not recommendations to downgrade a dependency.
 
-The [four-way shared Foundation default target/module regression](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52730109520) passed at the current code pin (subsequent workflow-only commit): both actual target Mach-O minimums (iOS15.0/macOS11.0) with default strict mode false, genuine attribute/module positive, and nonexistent Flutter selector negative pass their assertions on both Linux hosts. The dedicated lane automatically triggers on shared compatibility or key action/compiler configuration changes, not on documentation edits. This is in addition to the strict iOS13 and local auth regressions above.
+The [four-way shared Foundation default target/module regression](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52730109520) passed at the shared-Foundation-stage code pin (subsequent workflow-only commit): both actual target Mach-O minimums (iOS15.0/macOS11.0) with default strict mode false, genuine attribute/module positive, and nonexistent Flutter selector negative pass their assertions on both Linux hosts. The dedicated lane automatically triggers on shared compatibility or key action/compiler configuration changes, not on documentation edits. This is in addition to the strict iOS13 and local auth regressions above.
+
+## Experimental Intel macOS 10.15 target
+
+Use `target-architecture: x86_64` with `target-platform: macos`. The only measured Intel minimum is 10.15 (selected by default for this opt-in, or pass explicitly). There is no iOS Intel device or simulator target. ARM64 macOS remains 11.0 and default iOS remains ARM64 15.0.
+
+```yaml
+- uses: CaiJingLong/ios-ci-linux-flutter-plugin-check@a52149724e98f6381ea3e7ab70d2dae113115130
+  with:
+    target-platform: macos
+    target-architecture: x86_64
+    deployment-target: '10.15'
+    compatibility-profile: macos-appkit
+    sources: macos/Classes/MyPlugin.m
+```
+
+The [Intel dual-host pilot](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52731345623) passed both x64 and ARM64 Linux hosts. Every successful source is a real thin **x86_64-apple-macos10.15** Mach-O MH_OBJECT, validated against CPU_TYPE_X86_64 (0x01000007), LC_BUILD_VERSION platform 1, minimum 10.15.0. The genuine compiler built-in `__x86_64__`, minimum macro 101500, pointer/CGFloat width, TargetConditionals and FlutterMacOS module are checked. The Intel prepared header view is target-specific and isolated from ARM64. Apple explicitly documents [NSTextAlignment center](https://developer.apple.com/documentation/appkit/nstextalignment/center) as 2 on Intel macOS versus 1 on ARM64, and [right](https://developer.apple.com/documentation/appkit/nstextalignment/right?language=objc) as 1 versus 2; actual compiler-target conditional and assertions preserve those values. The original iOS-origin public header view is still not an authentic macOS SDK.
+
+| Selected unchanged upstream source | Intel macOS 10.15 (per Linux host) |
+|---|---:|
+| [photo_manager 3.13.0](https://github.com/fluttercandies/flutter_photo_manager/tree/464abb67dbc34eed4f343a84f3b8dc3de9f39c7a), PMConverter.m | **1/1** |
+| [sqflite_darwin 2.4.6](https://pub.dev/packages/sqflite_darwin/versions/2.4.6), original SqflitePlugin.m and SqfliteDatabase.m (pinned verified pub archive) | **2/2** |
+
+The real compiler-generated negative controls are ARM64 macOS11 object, x86_64 iOS simulator object (platform 7), and x86_64 macOS11 object. All must be rejected by the same production object verifier; the invalid Flutter selector also failed actual compilation. No modified Mach-O labels, no simulator-as-device claim, no linking, no actual image or SQLite behavior. Xcode validation is still authoritative for the target platform and minimum OS. Default [iOS self-test](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52730936622), [ARM64 macOS baseline](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52731020516), [joint default regression](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52731020453) and [strict iOS13 StoreKit1 six-file regression](https://github.com/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/runs/52731020509) passed after the implementation changes, preserving the default behavior. The Intel lane triggers on action/scripts/public macOS compatibility code, not documentation edits.
