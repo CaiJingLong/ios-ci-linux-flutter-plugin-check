@@ -1,0 +1,177 @@
+name: Actual public WebRTC SDK header dependency and native Flutter plugin source survey
+on:
+  push:
+    paths: ['.github/workflows/webrtc-public-native-survey.yml', 'scripts/prepare-webrtc-public-headers.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      archive-sha: ${{ steps.package.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Extract only actual pinned open WebRTC release headers and original legal notices
+        run: python3 -u scripts/prepare-webrtc-public-headers.py
+      - name: Package target-specific public headers for reuse
+        id: package
+        run: |
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner -cf - webrtc-public | gzip -n > webrtc-public.tar.gz
+          sha=$(sha256sum webrtc-public.tar.gz | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Header-only artifact $sha"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: webrtc-public-headers
+          path: webrtc-public.tar.gz
+          retention-days: 30
+  survey:
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: webrtc-public-headers
+          path: staged
+      - name: Verify immutable target-specific public source headers
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.archive-sha }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          echo "$EXPECTED_SHA  staged/webrtc-public.tar.gz" | sha256sum -c -
+          tar -xzf staged/webrtc-public.tar.gz --no-same-owner --no-same-permissions -C staged
+          python3 - <<'PY'
+          import pathlib,json,hashlib,os
+          root=pathlib.Path('staged/webrtc-public')
+          m=json.loads((root/'manifest.json').read_text())
+          actual={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and p!=root/'manifest.json'}
+          assert actual==m['files']
+          target=os.environ['TARGET']
+          assert 'arm64' in m['slices'][target]['supported_architectures']
+          assert (root/target/'WebRTC/WebRTC.h').is_file()
+          print(m['slices'][target])
+          PY
+          mkdir -p fixtures
+          cat > fixtures/valid.m <<'EOF'
+          #import <WebRTC/RTCDataChannel.h>
+          RTCDataChannelState channel_state(RTCDataChannel *channel) { return channel.readyState; }
+          EOF
+          cat > fixtures/invalid.m <<'EOF'
+          #import <WebRTC/RTCDataChannel.h>
+          void invalid(RTCDataChannel *channel) { [channel notARealWebRTCSelector]; }
+          EOF
+      - name: Actual public WebRTC channel signature positive
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: fixtures/valid.m
+          include-dirs: staged/webrtc-public/${{ matrix.target }}
+          report-dir: reports/positive
+      - name: Actual WebRTC selector negative
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: fixtures/invalid.m
+          include-dirs: staged/webrtc-public/${{ matrix.target }}
+          report-dir: reports/negative
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter-webrtc/flutter-webrtc
+          ref: 22ee120e6fe44e00267b03bfb55012b35c15245e
+          sparse-checkout: |
+            common
+            ios
+            macos
+          path: upstream/webrtc
+          persist-credentials: false
+      - name: Original actual data channel and video renderer implementations
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/webrtc/${{ matrix.target }}/flutter_webrtc/Sources/flutter_webrtc/FlutterRTCDataChannel.m
+            upstream/webrtc/${{ matrix.target }}/flutter_webrtc/Sources/flutter_webrtc/FlutterRTCVideoRenderer.m
+          include-dirs: |
+            staged/webrtc-public/${{ matrix.target }}
+            upstream/webrtc/${{ matrix.target }}/flutter_webrtc/Sources/flutter_webrtc/include/flutter_webrtc
+          report-dir: reports/channel-video
+      - name: Retrieve immutable previously verified public private-ABI Flutter GN C++ headers (iOS only)
+        if: matrix.target == 'ios'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --silent --show-error --location --max-time 120 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/CaiJingLong/ios-ci-linux-flutter-plugin-check/actions/artifacts/18234406734/zip -o staged/gn-cxx.zip
+          echo '416aab6368b7a490967d4505c4659ffe1d8dc80dfbdbd815380808bc81463bf9  staged/gn-cxx.zip' | sha256sum -c -
+          unzip -p staged/gn-cxx.zip gn-cxx-public.tar.gz > staged/gn-cxx-public.tar.gz
+          echo 'b0b18fd567ae668db2c593f5befccf1dc171d93a700becbe173436b5d6ac1825  staged/gn-cxx-public.tar.gz' | sha256sum -c -
+          tar -xzf staged/gn-cxx-public.tar.gz --no-same-owner --no-same-permissions -C staged
+      - name: Original previously blocked Objective-C++ audio sink (compile-only private C++ ABI)
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          cxx-standard: '20'
+          cxx-flutter-gn-headers: staged/gn-cxx-public
+          sources: upstream/webrtc/ios/flutter_webrtc/Sources/flutter_webrtc/FlutterRTCAudioSink.mm
+          include-dirs: |
+            staged/webrtc-public/ios
+            upstream/webrtc/ios/flutter_webrtc/Sources/flutter_webrtc
+            upstream/webrtc/ios/flutter_webrtc/Sources/flutter_webrtc/include/flutter_webrtc
+          report-dir: reports/audio-sink
+      - name: Report actual measured source coverage and retain real failures
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports'); summary={}
+          names=['positive','negative','channel-video']+(['audio-sink'] if os.environ['TARGET']=='ios' else [])
+          for name in names:
+              r=json.loads((p/name/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[name]=dict(status=r['status'],verified=r['verified_count'],requested=r['requested_count'])
+              for src in r['sources']:
+                  if src['status']=='verified':
+                      m=src['macho']
+                      assert m['cpu_type']==0x0100000c and m['platform_number']==(2 if os.environ['TARGET']=='ios' else 1)
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          assert summary['positive']['verified']==1,summary
+          assert summary['negative']['verified']==0 and 'notARealWebRTCSelector' in (p/'negative/001.log').read_text()
+          assert all(summary[n]['status']=='passed' for n in names if n!='negative'),summary
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: webrtc-public-native-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            reports
+            staged/webrtc-public/manifest.json
+          if-no-files-found: warn
+          retention-days: 14
