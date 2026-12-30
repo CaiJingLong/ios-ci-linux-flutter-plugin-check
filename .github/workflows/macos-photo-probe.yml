@@ -1,0 +1,88 @@
+name: Focused macOS PhotosUI and AVAsset split declaration checks
+on:
+  push:
+    paths: ['.github/workflows/macos-photo-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Real public type fixture (no system implementations)
+        run: |
+          mkdir -p fixtures-media
+          cat > fixtures-media/valid.m <<'EOF'
+          #import <PhotosUI/PhotosUI.h>
+          #import <AVFoundation/AVAsset.h>
+          #include <TargetConditionals.h>
+          #if !TARGET_OS_OSX || TARGET_OS_IOS
+          #error Incorrect target platform
+          #endif
+          NSView *view_superclass(PHLivePhotoView *view) { return view; }
+          PHLivePhoto *read_photo(PHLivePhotoView *view) { return view.livePhoto; }
+          CMTime read_duration(AVAsset *asset) { return asset.duration; }
+          EOF
+          cat > fixtures-media/invalid.m <<'EOF'
+          #import <PhotosUI/PhotosUI.h>
+          #import <AVFoundation/AVAsset.h>
+          int bad(AVAsset *a) { return [a notARealAVMethod]; }
+          EOF
+      - uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: fixtures-media/valid.m
+          report-dir: reports/positive
+      - uses: ./
+        continue-on-error: true
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: fixtures-media/invalid.m
+          report-dir: reports/negative
+      - name: Verify actual positive object and strict diagnostic
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('reports')
+          a=json.loads((p/'positive/report.json').read_text())
+          b=json.loads((p/'negative/report.json').read_text())
+          assert a['verified_count']==1 and a['sources'][0]['macho']['platform_number']==1,a
+          assert b['sources'][0]['status']=='compile_error',b
+          assert 'notARealAVMethod' in (p/'negative/001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_photo_manager
+          ref: 464abb67dbc34eed4f343a84f3b8dc3de9f39c7a
+          sparse-checkout: darwin
+          path: upstream/photo
+          persist-credentials: false
+      - name: Only previously unresolved original macOS sources
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: |
+            upstream/photo/darwin/photo_manager/Sources/photo_manager/PMPlugin.m
+            upstream/photo/darwin/photo_manager/Sources/photo_manager/core/PMCacheContainer.m
+          include-dirs: |
+            upstream/photo/darwin/photo_manager/Sources/photo_manager
+            upstream/photo/darwin/photo_manager/Sources/photo_manager/include/photo_manager
+          report-dir: reports/photo
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: macos-photo-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
