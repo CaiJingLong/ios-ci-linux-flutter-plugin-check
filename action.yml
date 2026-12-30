@@ -12,6 +12,10 @@ inputs:
     description: Newline-delimited workspace-relative include directories
     required: false
     default: ""
+  module-maps:
+    description: Optional newline-delimited workspace-relative explicit Clang module map files (Objective-C/Objective-C++ only)
+    required: false
+    default: ""
   report-dir:
     description: New workspace-relative directory for object files, logs and report.json
     required: false
@@ -54,6 +58,7 @@ runs:
         CHECK_PLATFORM: ${{ inputs.target-platform }}
         CHECK_SOURCES: ${{ inputs.sources }}
         CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
+        CHECK_MODULE_MAPS: ${{ inputs.module-maps }}
         CHECK_REPORT_DIR: ${{ inputs.report-dir }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
         CHECK_COMPATIBILITY_PROFILE: ${{ inputs.compatibility-profile }}
