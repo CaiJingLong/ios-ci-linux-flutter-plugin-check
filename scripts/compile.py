@@ -8,7 +8,7 @@ import struct
 import subprocess
 import time
 from config import (ENGINE, TARGET, TARGET_PLATFORM, IS_MACOS, PLATFORM_LABEL,
-                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, DEPLOYMENT_TARGET, TARGET_ARCH, FLUTTER_FRAMEWORK,
+                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, DEPLOYMENT_TARGET, TARGET_ARCH, TARGET_ENVIRONMENT, FLUTTER_FRAMEWORK,
                     ISIM_VERSION, layout, workspace_path)
 
 def sha(path):
@@ -71,7 +71,7 @@ out.mkdir(parents=True)
 report_file = out / "report.json"
 with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
     f.write("report="+str(report_file.relative_to(workspace))+"\n")
-report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM, "deployment_target":DEPLOYMENT_TARGET, "target_architecture":TARGET_ARCH, "minimum_os":MINIMUM_OS,
+report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM, "deployment_target":DEPLOYMENT_TARGET, "target_architecture":TARGET_ARCH, "target_environment":TARGET_ENVIRONMENT, "minimum_os":MINIMUM_OS,
           "toolchain":json.loads((base/"verified.json").read_text()),
           "flutter_header_engine":ENGINE, "flutter_headers_kind":"pinned public source headers",
           "sources":[], "status":"failed"}
