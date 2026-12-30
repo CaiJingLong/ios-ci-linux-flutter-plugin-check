@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from config import (CLANG_REV, COMMON_HEADERS, ENGINE, IOS_HEADERS, ISIM_SHA,
-                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS, DEPLOYMENT_TARGET, TARGET_ARCH, IS_INTEL, TARGET_ENVIRONMENT, IS_SIMULATOR,
+                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS, DEPLOYMENT_TARGET, TARGET_ARCH, IS_INTEL, TARGET_ENVIRONMENT, IS_SIMULATOR, IS_GN_CXX,
                     MACOS_SHARED_FRAMEWORKS, MACOS_HEADERS, FLUTTER_FRAMEWORK,
                     layout, workspace_path)
 
@@ -93,7 +93,7 @@ if not stamp.is_file():
                 "symbol":"UIApplicationOpenNotificationSettingsURLString",
                 "introduced_before":"16.0","introduced_after":"15.4",
                 "before_sha256":before_hash,"after_sha256":sha256(metadata)})
-        if IS_MACOS:
+        if IS_MACOS or IS_GN_CXX:
             # Both public compatibility headers currently spell the exact same
             # Darwin union typedef. Use the original split header (pragma once)
             # instead of declaring a second anonymous union. No layout change.
