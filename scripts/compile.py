@@ -107,6 +107,11 @@ try:
         raise ValueError("Pass a non-empty list of distinct source paths")
     sources = [workspace_path(x, directory=False) for x in raw]
     include_dirs = [workspace_path(x,directory=True) for x in nonempty_lines("CHECK_INCLUDE_DIRS")]
+    raw_maps = nonempty_lines("CHECK_MODULE_MAPS")
+    module_maps = [workspace_path(x,directory=False) for x in raw_maps]
+    if len(module_maps) != len(set(module_maps)) or any(p.suffix != ".modulemap" for p in module_maps):
+        raise ValueError("module-maps must be distinct workspace-relative .modulemap files")
+    report["explicit_module_maps"] = [{"path":x, "sha256":sha(p)} for x,p in zip(raw_maps,module_maps)]
     timeout = int(os.environ["CHECK_TIMEOUT"])
     if not 1<=timeout<=600:
         raise ValueError("timeout-seconds must be between 1 and 600")
@@ -158,6 +163,9 @@ try:
             argv += ["-Werror=implicit-function-declaration"]
         if is_objc:
             argv += ["-fblocks","-Werror=objc-method-access"]
+            if module_maps:
+                argv += ["-fmodules","-fno-implicit-module-maps", "-fmodules-cache-path="+str(out/"module-cache")]
+                argv += ["-fmodule-map-file="+str(p) for p in module_maps]
             if arc=="true":
                 argv+=["-fobjc-arc"]
         # Establish source platform branches before any plugin header is parsed.
