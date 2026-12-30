@@ -75,6 +75,24 @@ if not stamp.is_file():
                 raise ValueError(f"Unexpected compatibility header definition for {name}")
         original_sum = hashlib.sha256(original.encode()).hexdigest()
         header.write_text(text)
+        corrections = []
+        if not IS_MACOS:
+            # Apple's public ObjC constant (not its newer Swift spelling) was
+            # introduced in iOS 15.4. The pinned public compatibility source
+            # marks it 16.0. Correct precisely this declaration only; do not
+            # change deployment level or remove the availability attribute.
+            metadata = sdk / "System/Library/Frameworks/UIKit.framework/Headers/UIWindowSceneExtras.h"
+            before = metadata.read_text()
+            old = "UIKIT_EXTERN NSString *const UIApplicationOpenNotificationSettingsURLString NS_SWIFT_NAME(UIApplication.openNotificationSettingsURLString) API_AVAILABLE(ios(16.0));"
+            new = old.replace("ios(16.0)", "ios(15.4)")
+            if before.count(old) != 1:
+                raise ValueError("Unexpected public compatibility UIKit declaration")
+            before_hash = sha256(metadata)
+            metadata.write_text(before.replace(old, new))
+            corrections.append({"path":str(metadata.relative_to(sdk)),
+                "symbol":"UIApplicationOpenNotificationSettingsURLString",
+                "introduced_before":"16.0","introduced_after":"15.4",
+                "before_sha256":before_hash,"after_sha256":sha256(metadata)})
         clang = temp / "clang/bin/clang"
         run([str(clang), "--version"], 15)
         macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
@@ -89,7 +107,7 @@ if not stamp.is_file():
             "shared_framework_headers":frameworks,"host":platform_name,"clang_revision":CLANG_REV,
             "clang_archive_sha256":clang_sha,"isim_version":ISIM_VERSION,
             "isim_archive_sha256":ISIM_SHA, "target_conditionals_before_sha256":original_sum,
-            "target_conditionals_after_sha256":sha256(header)}, indent=2)+"\n")
+            "target_conditionals_after_sha256":sha256(header), "public_metadata_corrections":corrections}, indent=2)+"\n")
         temp.rename(base)
     finally:
         if temp.exists():
