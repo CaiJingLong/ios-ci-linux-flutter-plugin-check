@@ -1,7 +1,7 @@
 name: Default target shared Foundation and real Flutter module regression
 on:
   push:
-    paths: ['.github/workflows/shared-foundation-default-regression.yml', 'compat/shared-public/**', 'compat/flutter-umbrella/FoundationSupplement.h', 'compat/macos-appkit/**', 'scripts/config.py', 'scripts/compile.py', 'action.yml']
+    paths: ['.github/workflows/shared-foundation-default-regression.yml', 'compat/shared-public/**/*.h', 'compat/flutter-umbrella/FoundationSupplement.h', 'compat/macos-appkit/**/*.h', 'scripts/config.py', 'scripts/compile.py', 'action.yml']
   workflow_dispatch:
 permissions:
   contents: read
