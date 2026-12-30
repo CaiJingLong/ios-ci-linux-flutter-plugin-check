@@ -24,6 +24,7 @@ if TARGET_ARCH not in ("arm64", "x86_64"):
 if not IS_MACOS and TARGET_ARCH != "arm64":
     raise ValueError("Supported iOS device and simulator targets require arm64")
 IS_INTEL = TARGET_ARCH == "x86_64"
+IS_GN_CXX = bool(os.environ.get("CHECK_CXX_FLUTTER_GN_HEADERS", ""))
 DEFAULT_DEPLOYMENT_TARGET = ("10.15" if IS_INTEL else "11.0") if IS_MACOS else "15.0"
 DEPLOYMENT_TARGET = os.environ.get("CHECK_DEPLOYMENT_TARGET", "") or DEFAULT_DEPLOYMENT_TARGET
 # Canonical version only: no shell fragments, leading zeros, whitespace, patches
@@ -102,6 +103,8 @@ def layout():
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
     base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v5-" + sha[:12] + "-" + ISIM_SHA[:12])
+    if IS_GN_CXX:
+        base = base.with_name(base.name + "-flutter-gn-cxx")
     if IS_SIMULATOR:
         base = base.with_name(base.name + "-sim-arm64")
     if IS_INTEL:
