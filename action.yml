@@ -5,8 +5,12 @@ inputs:
     description: Physical target platform (ios or macos); default ios
     required: false
     default: ios
+  target-architecture:
+    description: Native target CPU arm64 (default) or x86_64 (experimental macOS only)
+    required: false
+    default: "arm64"
   deployment-target:
-    description: Optional iOS minimum target major.minor (13.0 to 27.9); default 15.0. ARM64 macOS remains 11.0.
+    description: Optional iOS minimum target major.minor (13.0 to 27.9); default 15.0. macOS ARM64 is 11.0 and Intel is 10.15.
     required: false
     default: ""
   strict-availability:
@@ -60,6 +64,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_TARGET_ARCH: ${{ inputs.target-architecture }}
         CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
       run: python3 -u "$ACTION_DIR/scripts/setup.py"
@@ -69,6 +74,7 @@ runs:
       env:
         ACTION_DIR: ${{ github.action_path }}
         CHECK_PLATFORM: ${{ inputs.target-platform }}
+        CHECK_TARGET_ARCH: ${{ inputs.target-architecture }}
         CHECK_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
         CHECK_SOURCES: ${{ inputs.sources }}
         CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
