@@ -109,6 +109,21 @@ if not stamp.is_file():
                 "symbol":"mbstate_t","kind":"deduplicate identical public type declaration using original split header",
                 "before_sha256":before_hash,"after_sha256":sha256(wide),
                 "original_split_sha256":sha256(split)})
+        # Actual Apple public libdispatch declaration returns the global queue
+        # subtype. The pinned public compatibility header already defines
+        # the genuine subtype and inheritance, but declares a broader return
+        # type. Correct only that declaration, not the type layout or runtime.
+        dispatch = sdk/"usr/include/dispatch/dispatch.h"
+        before = dispatch.read_text()
+        old = "FOUNDATION_EXPORT dispatch_queue_t dispatch_get_global_queue(long identifier, unsigned long flags);"
+        new = "FOUNDATION_EXPORT dispatch_queue_global_t dispatch_get_global_queue(intptr_t identifier, uintptr_t flags);"
+        if before.count(old)!=1:
+            raise ValueError("Unexpected public libdispatch declaration")
+        before_hash = sha256(dispatch)
+        dispatch.write_text(before.replace(old,new))
+        corrections.append({"path":str(dispatch.relative_to(sdk)),
+            "symbol":"dispatch_get_global_queue","kind":"public return subtype correction",
+            "before_sha256":before_hash,"after_sha256":sha256(dispatch)})
         clang = temp / "clang/bin/clang"
         run([str(clang), "--version"], 15)
         macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
