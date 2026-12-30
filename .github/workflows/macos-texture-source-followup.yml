@@ -1,4 +1,4 @@
-name: Focused macOS texture source and public layer types
+name: Focused macOS texture source and public layer signatures
 on:
   push:
     paths: ['.github/workflows/macos-texture-source-followup.yml']
