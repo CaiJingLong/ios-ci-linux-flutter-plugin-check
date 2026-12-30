@@ -28,6 +28,10 @@ inputs:
     description: Optional compile-only public declaration adapter (none, flutter-umbrella for iOS, or macos-appkit for macOS)
     required: false
     default: none
+  cxx-standard:
+    description: C++ language standard for C++ and Objective-C++ (11, 14, 17, 20, or 23)
+    required: false
+    default: "17"
   timeout-seconds:
     description: Maximum time per source, 1-600 seconds
     required: false
@@ -63,5 +67,6 @@ runs:
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
         CHECK_COMPATIBILITY_PROFILE: ${{ inputs.compatibility-profile }}
         CHECK_TIMEOUT: ${{ inputs.timeout-seconds }}
+        CHECK_CXX_STANDARD: ${{ inputs.cxx-standard }}
         CHECK_ARC: ${{ inputs.arc }}
       run: python3 -u "$ACTION_DIR/scripts/compile.py"
