@@ -1,0 +1,224 @@
+name: Experimental real ARM64 iOS Simulator compile target and device object separation
+on:
+  push:
+    paths: ['.github/workflows/ios-simulator-target.yml', 'action.yml', 'scripts/**', 'compat/**/*.h']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      CHECK_PLATFORM: ios
+      CHECK_TARGET_ARCH: arm64
+      CHECK_TARGET_ENVIRONMENT: simulator
+      CHECK_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify strict target variant and prepare real compiler
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import os,sys,subprocess
+          for platform,arch,variant,version in [('macos','arm64','simulator','11.0'),('ios','x86_64','simulator','15.0'),('ios','arm64','simulator','13.0'),('ios','arm64','simulator; false','15.0'),('ios','arm64','device','15.0')]:
+              p=subprocess.run([sys.executable,'-c','import config'],env=dict(os.environ,CHECK_PLATFORM=platform,CHECK_TARGET_ARCH=arch,CHECK_TARGET_ENVIRONMENT=variant,CHECK_DEPLOYMENT_TARGET=version),capture_output=True,text=True)
+              assert p.returncode!=0,(platform,arch,variant,version)
+          PY
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p simulator-fixtures
+          cat > simulator-fixtures/guarded.m <<'EOF'
+          #include <TargetConditionals.h>
+          #import <Flutter/Flutter.h>
+          #if !defined(__aarch64__) || !TARGET_OS_IOS || TARGET_OS_OSX || !TARGET_CPU_ARM64 || TARGET_OS_ISIM
+          #error Incorrect actual iOS ARM64 target
+          #endif
+          #if TARGET_OS_SIMULATOR != __is_target_environment(simulator) || TARGET_IPHONE_SIMULATOR != TARGET_OS_SIMULATOR
+          #error Header environment does not match actual compiler target
+          #endif
+          #if TARGET_OS_SIMULATOR
+          int actual_simulator_branch(void) { return 7; }
+          #else
+          int actual_device_branch(void) { return 2; }
+          #endif
+          id<FlutterMessageCodec> codec(void) { return [FlutterStandardMessageCodec sharedInstance]; }
+          EOF
+          cat > simulator-fixtures/invalid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_SIMULATOR
+          #error iOS simulator-only negative compile guard
+          #endif
+          int ok_on_device(void) { return 0; }
+          EOF
+      - name: Real simulator-only guarded branch
+        uses: ./
+        with:
+          target-platform: ios
+          target-environment: simulator
+          target-architecture: arm64
+          deployment-target: '15.0'
+          compatibility-profile: flutter-umbrella
+          sources: simulator-fixtures/guarded.m
+          report-dir: reports/sim-fixture
+      - name: Real default device guarded branch and same source positive
+        uses: ./
+        with:
+          target-platform: ios
+          target-architecture: arm64
+          deployment-target: '15.0'
+          compatibility-profile: flutter-umbrella
+          sources: |
+            simulator-fixtures/guarded.m
+            simulator-fixtures/invalid.m
+          report-dir: reports/device-fixture
+      - name: Simulator-specific negative compile must fail
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          target-environment: simulator
+          target-architecture: arm64
+          deployment-target: '15.0'
+          compatibility-profile: flutter-umbrella
+          sources: simulator-fixtures/invalid.m
+          report-dir: reports/sim-negative
+      - name: Validate actual native object platform identities and reciprocal rejection
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import json,pathlib,subprocess,os,sys,struct
+          from config import layout
+          from macho import macho
+          p=pathlib.Path('reports')
+          sim=json.loads((p/'sim-fixture/report.json').read_text())
+          dev=json.loads((p/'device-fixture/report.json').read_text())
+          for r,env,plat in [(sim,'simulator',7),(dev,'native',2)]:
+              assert r['target_environment']==env,r
+              assert r['toolchain']['compiler_simulator_environment'] is (env=='simulator'),r
+              assert r['toolchain']['target_macros']['TARGET_OS_SIMULATOR']==(env=='simulator'),r
+              for src in r['sources']:
+                  m=src['macho']
+                  assert src['status']=='verified' and m['cpu_type']==0x0100000c and m['platform_number']==plat and m['minimum_os']=='15.0.0',src
+          neg=json.loads((p/'sim-negative/report.json').read_text())
+          assert neg['sources'][0]['status']=='compile_error',neg
+          assert 'iOS simulator-only negative compile guard' in (p/'sim-negative/001.log').read_text()
+          sim_obj=p/'sim-fixture/001.o'; dev_obj=p/'device-fixture/001.o'
+          assert b'_actual_simulator_branch\x00' in sim_obj.read_bytes() and b'_actual_device_branch\x00' not in sim_obj.read_bytes()
+          assert b'_actual_device_branch\x00' in dev_obj.read_bytes() and b'_actual_simulator_branch\x00' not in dev_obj.read_bytes()
+          assert macho(sim_obj)['platform_number']==7
+          for variant,wrong in [('simulator',dev_obj),('native',sim_obj)]:
+              cp=subprocess.run([sys.executable,'-c','import pathlib,sys; from macho import macho; macho(pathlib.Path(sys.argv[1]))',str(wrong)],env=dict(os.environ,CHECK_TARGET_ENVIRONMENT=variant),capture_output=True,text=True)
+              assert cp.returncode!=0 and 'LC_BUILD_VERSION' in cp.stderr,cp.stderr
+              print(variant,'rejected',wrong,cp.stderr.splitlines()[-1])
+          source=p/'wrong-simulator.c'; source.write_text('int sample(void){return 1;}\n')
+          wrongs=[('x86_64-apple-ios15.0-simulator',0x01000007,7,0x000f0000,'wrong-cpu'),('arm64-apple-ios16.0-simulator',0x0100000c,7,0x00100000,'wrong-min')]
+          clang=layout()[0]/'clang/bin/clang'
+          for triple,cpu,platform,minimum,name in wrongs:
+              obj=p/(name+'.o')
+              subprocess.run([str(clang),'-target',triple,'-c',str(source),'-o',str(obj)],check=True)
+              d=obj.read_bytes(); magic,c,_,kind,n,sz,_,_=struct.unpack_from('<8I',d)
+              assert (magic,c,kind)==(0xfeedfacf,cpu,1)
+              pos=32; versions=[]
+              for _ in range(n):
+                  cmd,size=struct.unpack_from('<II',d,pos)
+                  if cmd==0x32: versions.append(struct.unpack_from('<II',d,pos+8))
+                  pos+=size
+              assert versions==[(platform,minimum)],versions
+              try: macho(obj)
+              except ValueError as ex: print(name,'rejected:',ex)
+              else: raise AssertionError('wrong simulator target accepted')
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercommunity/plus_plugins
+          ref: 907994b0e52c2c11ae2f2ccc08d0658e1c73dbaf
+          sparse-checkout: |
+            packages/device_info_plus/device_info_plus/ios
+            packages/battery_plus/battery_plus/ios
+          path: upstream/plus
+          persist-credentials: false
+      - name: Original DeviceInfo simulator-specific and battery native implementations
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          target-environment: simulator
+          compatibility-profile: flutter-umbrella
+          sources: |
+            upstream/plus/packages/device_info_plus/device_info_plus/ios/device_info_plus/Sources/device_info_plus/FPPDeviceInfoPlusPlugin.m
+            upstream/plus/packages/battery_plus/battery_plus/ios/battery_plus/Sources/battery_plus/FPPBatteryPlusPlugin.m
+          include-dirs: |
+            upstream/plus/packages/device_info_plus/device_info_plus/ios/device_info_plus/Sources/device_info_plus/include/device_info_plus
+            upstream/plus/packages/battery_plus/battery_plus/ios/battery_plus/Sources/battery_plus/include/battery_plus
+          report-dir: reports/plus-sim
+      - name: Same original DeviceInfo physical device branch
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          sources: upstream/plus/packages/device_info_plus/device_info_plus/ios/device_info_plus/Sources/device_info_plus/FPPDeviceInfoPlusPlugin.m
+          include-dirs: upstream/plus/packages/device_info_plus/device_info_plus/ios/device_info_plus/Sources/device_info_plus/include/device_info_plus
+          report-dir: reports/device-info-native
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 312bdb53580680e9e547ead21fda6ea5531a8ea8
+          sparse-checkout: packages/image_picker/image_picker_ios/ios
+          path: upstream/picker
+          persist-credentials: false
+      - name: Original historical image picker main implementation, simulator target
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          target-environment: simulator
+          compatibility-profile: flutter-umbrella
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/FLTImagePickerPlugin.m
+          include-dirs: |
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios
+            upstream/picker/packages/image_picker/image_picker_ios/ios/image_picker_ios/Sources/image_picker_ios/include/image_picker_ios
+          report-dir: reports/picker-sim
+      - name: Summarize exact verified selected objects and compare original DeviceInfo preprocessed branch
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,subprocess,re
+          p=pathlib.Path('reports'); summary={}
+          for name,expected,plat in [('plus-sim',2,7),('device-info-native',1,2),('picker-sim',1,7)]:
+              r=json.loads((p/name/'report.json').read_text())
+              assert r['requested_count']==expected,r
+              for src in r['sources']:
+                  if src['status']=='verified':
+                      m=src['macho']; assert m['cpu_type']==0x0100000c and m['platform_number']==plat and m['minimum_os']=='15.0.0',m
+              summary[name]=dict(status=r['status'],verified=r['verified_count'],requested=expected)
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          assert all(r['status']=='passed' for r in summary.values()),summary
+          branches={}
+          for name in ['plus-sim','device-info-native']:
+              r=json.loads((p/name/'report.json').read_text())
+              source=r['sources'][0]; argv=source['compiler_argv']
+              argv=argv[:argv.index('-c')]+['-E','-P',argv[argv.index('-c')+1]]
+              pre=subprocess.check_output(argv,text=True,stderr=subprocess.DEVNULL,timeout=30)
+              method=re.search(r'\bisDevicePhysical\s*\{([^}]+)\}',pre).group(1)
+              assignments=re.findall(r'isPhysicalDevice\s*=\s*([^;]+);',method)
+              assert len(assignments)==2,method
+              branches[name]=assignments[-1]
+          assert branches['plus-sim']!=branches['device-info-native'],branches
+          print('Actual original preprocessed branch values:',branches)
+          (p/'device-info-branch.json').write_text(json.dumps(branches,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ios-simulator-arm64-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
