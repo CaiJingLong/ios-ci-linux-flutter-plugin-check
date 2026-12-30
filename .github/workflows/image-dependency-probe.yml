@@ -85,6 +85,20 @@ jobs:
             export *
           }
           EOF
+          # The preceding module fixture has already prepared and verified the
+          # public compatibility headers. Refer to the actual ImageIO umbrella.
+          # This is not an Apple SDK or a CocoaPods-generated module.
+          PYTHONPATH=scripts python3 - <<'PY'
+          from config import layout,ISIM_VERSION
+          from pathlib import Path
+          import json,hashlib
+          base,_,_=layout()
+          h=base/f"isim-{ISIM_VERSION}-linux-x86_64"/"sdk/System/Library/Frameworks/ImageIO.framework/Headers/ImageIO.h"
+          assert h.is_file(),h
+          print("Public compatibility ImageIO header SHA256:",hashlib.sha256(h.read_bytes()).hexdigest())
+          with Path('module-inputs/dependencies.modulemap').open('a') as f:
+              f.write("module ImageIO { header "+json.dumps(str(h))+" export * }\n")
+          PY
       - name: Original image plugin external-dependency consumers
         uses: ./
         continue-on-error: true
