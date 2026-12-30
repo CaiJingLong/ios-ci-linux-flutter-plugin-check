@@ -6,6 +6,15 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreBluetooth/CoreBluetooth.h>
 #include <netinet/in.h> // existing public compatibility declaration of in_addr_t
+#import <NetworkExtension/NetworkExtension.h>
+// Public iOS current-network API declaration only. The OS entitlement and
+// permissions are not exercised, bypassed, or implemented by this checker.
+@interface NEHotspotNetwork : NSObject
+@property(readonly,copy) NSString *SSID;
+@property(readonly,copy) NSString *BSSID;
++ (void)fetchCurrentWithCompletionHandler:(void (^)(NEHotspotNetwork * _Nullable currentNetwork))completionHandler
+ __attribute__((availability(ios,introduced=14.0)));
+@end
 
 // Public external Bluetooth state key; no value or implementation supplied.
 FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
