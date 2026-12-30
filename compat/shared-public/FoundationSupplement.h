@@ -6,6 +6,10 @@
 #ifndef __deprecated_msg
 #define __deprecated_msg(message) __attribute__((__deprecated__(message)))
 #endif
+#ifndef NS_SWIFT_DISABLE_ASYNC
+// Preserve the real Clang import-as-not-async attribute; never erase it.
+#define NS_SWIFT_DISABLE_ASYNC __attribute__((swift_async(none)))
+#endif
 typedef unsigned int uint;
 
 @interface NSNumber (IOSPluginCheckPublicNumericAPIs)
