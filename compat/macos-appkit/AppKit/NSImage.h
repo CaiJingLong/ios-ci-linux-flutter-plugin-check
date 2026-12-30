@@ -4,8 +4,10 @@
 #include_next <AppKit/NSImage.h>
 #else
 #import <Foundation/Foundation.h>
-// Actual documented public class and TIFFRepresentation property only.
+// Actual documented public class, selected initializers and TIFFRepresentation property.
 @interface NSImage : NSObject
+- (nullable instancetype)initWithContentsOfFile:(NSString *)fileName;
+- (nullable instancetype)initWithData:(NSData *)data;
 @property (nullable, readonly, copy) NSData *TIFFRepresentation;
 @end
 #endif
