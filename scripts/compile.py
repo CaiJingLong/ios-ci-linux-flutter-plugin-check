@@ -8,7 +8,7 @@ import struct
 import subprocess
 import time
 from config import (ENGINE, TARGET, TARGET_PLATFORM, IS_MACOS, PLATFORM_LABEL,
-                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, FLUTTER_FRAMEWORK,
+                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, DEPLOYMENT_TARGET, FLUTTER_FRAMEWORK,
                     ISIM_VERSION, layout, workspace_path)
 
 def sha(path):
@@ -95,13 +95,19 @@ out.mkdir(parents=True)
 report_file = out / "report.json"
 with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
     f.write("report="+str(report_file.relative_to(workspace))+"\n")
-report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM,
+report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM, "deployment_target":DEPLOYMENT_TARGET, "minimum_os":MINIMUM_OS,
           "toolchain":json.loads((base/"verified.json").read_text()),
           "flutter_header_engine":ENGINE, "flutter_headers_kind":"pinned public source headers",
           "sources":[], "status":"failed"}
 def save():
     report_file.write_text(json.dumps(report, indent=2)+"\n")
 try:
+    strict = os.environ.get("CHECK_STRICT_AVAILABILITY", "false")
+    if strict not in ("true", "false"):
+        raise ValueError("strict-availability must be true or false")
+    report["strict_availability"] = strict == "true"
+    if report["toolchain"]["target"] != TARGET:
+        raise ValueError("Prepared target does not match deployment target")
     raw = nonempty_lines("CHECK_SOURCES")
     if not raw or len(raw)!=len(set(raw)):
         raise ValueError("Pass a non-empty list of distinct source paths")
@@ -162,6 +168,8 @@ try:
               "-F",str(sdk/"System/Library/Frameworks"), "-x",lang,
               "-std=c++"+cxx_standard if is_cpp else "-std=gnu17",
               "-Werror=return-type","-Werror=incompatible-pointer-types"]
+        if strict == "true":
+            argv += ["-Werror=unguarded-availability", "-Werror=unguarded-availability-new"]
         if is_cpp:
             # Never draw standard C++ headers from the Linux host. Supply valid
             # target headers via explicit include directories if the source needs them.
