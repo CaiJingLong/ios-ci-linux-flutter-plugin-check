@@ -5,6 +5,7 @@
 #import <UserNotifications/UserNotifications.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#include <netinet/in.h> // existing public compatibility declaration of in_addr_t
 
 // Public external Bluetooth state key; no value or implementation supplied.
 FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
