@@ -30,7 +30,7 @@ MACOS_SHARED_FRAMEWORKS = (
     "Foundation","CoreFoundation","CoreGraphics","CoreMedia","CoreVideo",
     "QuartzCore","Metal","AVFoundation","AVFAudio","Photos","ImageIO",
     "CoreLocation","UniformTypeIdentifiers","Security","SystemConfiguration",
-    "AudioToolbox","CoreAudio","CoreAudioTypes","CoreText","CoreImage","Network","Accelerate",
+    "AudioToolbox","CoreAudio","CoreAudioTypes","CoreText","CoreImage","Network","Accelerate","CoreBluetooth",
 )
 MACOS_HEADERS = {
     "FlutterMacOS.h":"f79332512f8b5e85c6e89e72c674e50a0dc07cb2",
@@ -74,7 +74,7 @@ def layout():
     if platform.system() != "Linux" or platform.machine() not in CLANGS:
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
-    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v2-" + sha[:12] + "-" + ISIM_SHA[:12])
+    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + ("-plugin-check-v3-" if IS_MACOS else "-plugin-check-v2-") + sha[:12] + "-" + ISIM_SHA[:12])
     return base, arch, sha
 
 def workspace_path(raw, exist=True, directory=None):
