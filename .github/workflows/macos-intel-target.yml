@@ -1,7 +1,7 @@
 name: Experimental genuine macOS Intel 10.15 compile subset and native object identity
 on:
   push:
-    paths: ['.github/workflows/macos-intel-target.yml', 'action.yml', 'scripts/**', 'compat/macos-appkit/**', 'compat/shared-public/**']
+    paths: ['.github/workflows/macos-intel-target.yml', 'action.yml', 'scripts/**', 'compat/macos-appkit/**/*.h', 'compat/shared-public/**/*.h']
   workflow_dispatch:
 permissions:
   contents: read
