@@ -4,6 +4,7 @@
 #include_next <AppKit/NSBitmapImageRep.h>
 #else
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CGImage.h>
 NS_ASSUME_NONNULL_BEGIN
 // Actual documented public NSUInteger enumeration and known option values.
 typedef NS_ENUM(NSUInteger, NSBitmapImageFileType) {
@@ -19,6 +20,7 @@ FOUNDATION_EXPORT NSBitmapImageRepPropertyKey const NSImageCompressionFactor;
 @interface NSImageRep : NSObject
 @end
 @interface NSBitmapImageRep : NSImageRep
+- (instancetype)initWithCGImage:(CGImageRef)cgImage;
 + (nullable instancetype)imageRepWithData:(NSData *)bitmapData;
 - (nullable NSData *)representationUsingType:(NSBitmapImageFileType)storageType
                                   properties:(NSDictionary<NSBitmapImageRepPropertyKey, id> *)properties;
