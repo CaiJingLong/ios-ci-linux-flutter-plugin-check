@@ -1,5 +1,5 @@
 name: Linux Flutter Apple native compile subset
-description: Experimental ARM64 iPhoneOS or macOS object checks against public compatibility headers, not an Xcode build
+description: Experimental ARM64 iPhoneOS or ARM64/Intel macOS object checks against public compatibility headers, not an Xcode build
 inputs:
   target-platform:
     description: Physical target platform (ios or macos); default ios
