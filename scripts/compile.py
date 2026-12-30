@@ -112,6 +112,10 @@ try:
     if len(module_maps) != len(set(module_maps)) or any(p.suffix != ".modulemap" for p in module_maps):
         raise ValueError("module-maps must be distinct workspace-relative .modulemap files")
     report["explicit_module_maps"] = [{"path":x, "sha256":sha(p)} for x,p in zip(raw_maps,module_maps)]
+    cxx_standard = os.environ.get("CHECK_CXX_STANDARD","17")
+    if cxx_standard not in ("11","14","17","20","23"):
+        raise ValueError("cxx-standard must be one of 11, 14, 17, 20, 23")
+    report["cxx_standard"] = cxx_standard
     timeout = int(os.environ["CHECK_TIMEOUT"])
     if not 1<=timeout<=600:
         raise ValueError("timeout-seconds must be between 1 and 600")
@@ -153,7 +157,7 @@ try:
         log=out/f"{idx:03d}.log"
         argv=[str(compiler),"-target",TARGET,"-isysroot",str(sdk),
               "-F",str(sdk/"System/Library/Frameworks"), "-x",lang,
-              "-std=c++17" if is_cpp else "-std=gnu17",
+              "-std=c++"+cxx_standard if is_cpp else "-std=gnu17",
               "-Werror=return-type","-Werror=incompatible-pointer-types"]
         if is_cpp:
             # Never draw standard C++ headers from the Linux host. Supply valid
