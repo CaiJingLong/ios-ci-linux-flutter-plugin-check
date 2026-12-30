@@ -108,6 +108,9 @@ jobs:
           sources: |
             upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/CompressFileHandler.m
             upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/CompressHandler.m
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/ImageCompressPlugin.m
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/UIImage+scale.m
+            upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/CompressListHandler.m
           include-dirs: |
             upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common
             upstream/image/packages/flutter_image_compress_common/ios/flutter_image_compress_common/Sources/flutter_image_compress_common/include/flutter_image_compress_common
