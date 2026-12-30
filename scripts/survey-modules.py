@@ -19,6 +19,8 @@ headers = {
     FLUTTER_FRAMEWORK: base/"public-flutter-headers"/ENGINE/FLUTTER_FRAMEWORK/(FLUTTER_FRAMEWORK+".h"),
     "AVFoundation": root/"compat/macos-appkit/AVFoundation/AVFoundation.h" if IS_MACOS else frameworks/"AVFoundation.framework/Headers/AVFoundation.h",
 }
+if not IS_MACOS:
+    headers["UIKit"] = frameworks/"UIKit.framework/Headers/UIKit.h"
 # Only known, actual header files. No module map if a required header is absent.
 manifest = {}
 for name, path in headers.items():
