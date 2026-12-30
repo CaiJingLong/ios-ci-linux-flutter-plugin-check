@@ -17,7 +17,7 @@ FOUNDATION_EXPORT NSString * const CBCentralManagerRestoredStatePeripheralsKey;
 @end
 @interface NSProcessInfo (IOSPluginCheckPublicProcessAPI)
 @property (readonly, getter=isiOSAppOnVision) BOOL iOSAppOnVision
- __attribute__((availability(ios,introduced=17.0)));
+ __attribute__((availability(ios,introduced=26.1)));
 @end
 @interface NSURL (IOSPluginCheckPublicURLAPI)
 @property (nullable, readonly, copy) NSURL *URLByDeletingLastPathComponent;
