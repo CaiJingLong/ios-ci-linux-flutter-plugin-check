@@ -1,0 +1,141 @@
+name: Original historical Objective-C document selection and local authentication source survey
+on:
+  push:
+    paths: ['.github/workflows/historical-document-local-auth-source-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare actual profile-aware module maps
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+        run: |
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p module-fixtures
+          cat > module-fixtures/valid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          id<FlutterMessageCodec> codec(void) { return [FlutterStandardMessageCodec sharedInstance]; }
+          EOF
+          cat > module-fixtures/invalid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          void broken(void) { [FlutterStandardMessageCodec notARealCodecMethod]; }
+          EOF
+      - name: Genuine imported Flutter module positive fixture
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Reject nonexistent Flutter codec method through genuine imported module
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Assert real compiler error
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/negative')
+          assert json.loads((p/'report.json').read_text())['sources'][0]['status']=='compile_error'
+          assert 'notARealCodecMethod' in (p/'001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 205c50f07ec79c357c305fe07f8456830c47f299
+          sparse-checkout: packages/local_auth/local_auth_darwin/darwin
+          path: upstream/auth
+          persist-credentials: false
+      - name: Original historical local authentication implementation and Pigeon
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/auth/packages/local_auth/local_auth_darwin/darwin/local_auth_darwin/Sources/local_auth_darwin/FLALocalAuthPlugin.m
+            upstream/auth/packages/local_auth/local_auth_darwin/darwin/local_auth_darwin/Sources/local_auth_darwin/messages.g.m
+          include-dirs: upstream/auth/packages/local_auth/local_auth_darwin/darwin/local_auth_darwin/Sources/local_auth_darwin/include/local_auth_darwin
+          report-dir: reports/auth
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: matrix.target == 'ios'
+        with:
+          repository: flutter/packages
+          ref: 898d5bc76fb5380033e69b5354344ec63a52db14
+          sparse-checkout: packages/file_selector/file_selector_ios/ios
+          path: upstream/doc
+          persist-credentials: false
+      - name: Original historical document selection implementation and Pigeon
+        if: matrix.target == 'ios'
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          compatibility-profile: flutter-umbrella
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/doc/packages/file_selector/file_selector_ios/ios/file_selector_ios/Sources/file_selector_ios/FFSFileSelectorPlugin.m
+            upstream/doc/packages/file_selector/file_selector_ios/ios/file_selector_ios/Sources/file_selector_ios/messages.g.m
+          include-dirs: upstream/doc/packages/file_selector/file_selector_ios/ios/file_selector_ios/Sources/file_selector_ios/include/file_selector_ios
+          report-dir: reports/document
+      - name: Summarize original selected source results
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports')
+          names=['auth']+(['document'] if os.environ['TARGET']=='ios' else [])
+          summary={}
+          for n in names:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count')}
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: historical-document-auth-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            reports
+            module-inputs
+          if-no-files-found: warn
+          retention-days: 14
