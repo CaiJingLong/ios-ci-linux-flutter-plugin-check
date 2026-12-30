@@ -1,0 +1,107 @@
+name: Focused Darwin media and database compatibility checks
+on:
+  push:
+    paths: ['.github/workflows/focused-darwin-coverage.yml', 'compat/**', 'survey/fetch-sqflite.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: fluttercandies/flutter_photo_manager
+          ref: 464abb67dbc34eed4f343a84f3b8dc3de9f39c7a
+          sparse-checkout: darwin
+          path: upstream/photo_manager
+          persist-credentials: false
+      - name: photo_manager real Darwin framework and registration sources
+        id: photo
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/PhotoManagerPlugin.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/PMPlugin.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/PMResultHandler.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/PMConverter.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMFileHelper.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMHashUtils.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMLogUtils.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMImageUtil.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMRequestTypeUtils.m
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/core/PMCacheContainer.m
+          include-dirs: |
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager/include/photo_manager
+            upstream/photo_manager/darwin/photo_manager/Sources/photo_manager
+          report-dir: survey-reports/photo-manager
+      - name: Download and verify actual published sqflite_darwin 2.4.6
+        run: python3 -u survey/fetch-sqflite.py
+      - name: sqflite_darwin all native Objective-C translation units
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqflitePlugin.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteCursor.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDatabase.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteOperation.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDarwinDatabase.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDarwinDatabaseAdditions.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDarwinDatabaseQueue.m
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/SqfliteDarwinResultSet.m
+          include-dirs: |
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin
+            upstream/sqflite_darwin/darwin/sqflite_darwin/Sources/sqflite_darwin/include
+          report-dir: survey-reports/sqflite
+      - name: Summarize actual coverage (fail if any native source failed)
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import os,json,pathlib
+          root=pathlib.Path('survey-reports')
+          names=['photo-manager','sqflite']
+          platform=1 if os.environ['TARGET']=='macos' else 2
+          summary={}
+          for name in names:
+              r=json.loads((root/name/'report.json').read_text())
+              summary[name]={'status':r['status'],'verified':r.get('verified_count',0),
+                  'requested':r.get('requested_count',0),
+                  'sources':[{k:s[k] for k in ('path','status') if k in s} for s in r['sources']]}
+              assert 'error' not in r,r
+              for s in r['sources']:
+                  if s['status']=='verified':
+                      assert s['macho']['platform_number']==platform and s['macho']['cpu']=='arm64',s
+          (root/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          print(json.dumps(summary,indent=2))
+          # A failed survey really means some selected native code could not be
+          # compiled against these compatibility headers/dependencies. Do not hide it.
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: focused-darwin-${{ matrix.target }}-${{ matrix.runner }}
+          path: survey-reports
+          if-no-files-found: warn
+          retention-days: 14

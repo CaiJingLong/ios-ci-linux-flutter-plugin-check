@@ -3,6 +3,7 @@
 // Explicit opt-in public compatibility supplement. No implementation or fake
 // object layout. The true framework headers and Flutter imports stay intact.
 #import <UIKit/UIKit.h>
+#import "FoundationSupplement.h"
 #import <CoreVideo/CVPixelBuffer.h>
 // Flutter's legacy application-life-cycle methods only reference pointers.
 @class UIUserNotificationSettings, UILocalNotification;

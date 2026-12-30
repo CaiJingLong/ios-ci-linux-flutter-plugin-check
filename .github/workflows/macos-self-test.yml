@@ -26,6 +26,7 @@ jobs:
             fixtures/macos/target.c
             fixtures/macos/registration.m
             fixtures/macos/registration.mm
+            compat/macos-appkit/tests/image-api.m
           report-dir: macos-reports/fixtures
       - name: Reject unavailable Objective-C method
         id: bad
@@ -58,7 +59,7 @@ jobs:
           assert good['target']=='arm64-apple-macos11.0',good
           assert good['toolchain']['target_macros']['TARGET_OS_OSX']==1
           assert good['toolchain']['target_macros']['TARGET_OS_IOS']==0
-          assert good['verified_count']==3 and good['status']=='passed',good
+          assert good['verified_count']==4 and good['status']=='passed',good
           for r in good['sources']:
             assert r['macho']['platform_number']==1 and r['macho']['cpu']=='arm64' and r['macho']['minimum_os']=='11.0.0'
           assert os.environ['BAD']=='failure' and report('negative')['sources'][0]['status']=='compile_error'
