@@ -129,6 +129,7 @@ jobs:
           include-dirs: |
             upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple
             upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/include/permission_handler_apple
+            upstream/permission/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/strategies
           report-dir: reports/permission_handler_apple
       - name: Validate selected source coverage (fail on real errors)
         if: always()
