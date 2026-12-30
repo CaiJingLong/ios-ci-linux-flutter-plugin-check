@@ -1,0 +1,194 @@
+name: Strict iOS 13 deployment target and original StoreKit 1 compile checks
+on:
+  push:
+    paths: ['.github/workflows/ios-deployment-target.yml', 'action.yml', 'scripts/**', 'compat/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare actual profile-aware module maps
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+          CHECK_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          python3 - <<'PY'
+          import os,sys,subprocess
+          env=dict(os.environ,PYTHONPATH='scripts')
+          bad=[('ios','12.0'),('ios','28.0'),('ios','013.0'),('ios','13'),('ios','13.0.1'),('ios','13.0; false'),('ios',' 13.0'),('macos','10.15'),('macos','14.0')]
+          for platform,version in bad:
+              p=subprocess.run([sys.executable,'-c','import config'],env=dict(env,CHECK_PLATFORM=platform,CHECK_DEPLOYMENT_TARGET=version),capture_output=True,text=True)
+              assert p.returncode!=0,(platform,version)
+          for platform,version,expected in [('ios','','arm64-apple-ios15.0'),('ios','13.0','arm64-apple-ios13.0'),('ios','15.4','arm64-apple-ios15.4'),('macos','','arm64-apple-macos11.0')]:
+              p=subprocess.run([sys.executable,'-c','import config; print(config.TARGET)'],env=dict(env,CHECK_PLATFORM=platform,CHECK_DEPLOYMENT_TARGET=version),capture_output=True,text=True,check=True)
+              assert p.stdout.strip()==expected,p.stdout
+          PY
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p module-fixtures
+          cat > module-fixtures/valid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          id<FlutterMessageCodec> codec(void) { return [FlutterStandardMessageCodec sharedInstance]; }
+          EOF
+          cat > module-fixtures/guarded.m <<'EOF'
+          #import <UIKit/UIKit.h>
+          NSString *guarded(void) {
+            if (@available(iOS 15.4,*)) return UIApplicationOpenNotificationSettingsURLString;
+            return nil;
+          }
+          EOF
+          cat > module-fixtures/unguarded.m <<'EOF'
+          #import <UIKit/UIKit.h>
+          NSString *unguarded(void) { return UIApplicationOpenNotificationSettingsURLString; }
+          EOF
+          cat > module-fixtures/invalid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          void broken(void) { [FlutterStandardMessageCodec notARealCodecMethod]; }
+          EOF
+      - name: Genuine imported Flutter module positive fixture
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          deployment-target: '13.0'
+          strict-availability: 'true'
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Reject nonexistent Flutter codec method through genuine imported module
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          deployment-target: '13.0'
+          strict-availability: 'true'
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Assert real compiler error
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/negative')
+          assert json.loads((p/'report.json').read_text())['sources'][0]['status']=='compile_error'
+          assert 'notARealCodecMethod' in (p/'001.log').read_text()
+          PY
+      - name: iOS 15.4 API guarded at deployment iOS 13.0
+        uses: ./
+        with:
+          target-platform: ios
+          deployment-target: '13.0'
+          strict-availability: 'true'
+          compatibility-profile: flutter-umbrella
+          sources: module-fixtures/guarded.m
+          report-dir: reports/guarded
+      - name: Unguarded iOS 15.4 API must fail at deployment iOS 13.0
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ios
+          deployment-target: '13.0'
+          strict-availability: 'true'
+          compatibility-profile: flutter-umbrella
+          sources: module-fixtures/unguarded.m
+          report-dir: reports/unguarded
+      - name: Verify genuine minimum deployment metadata and strict guard diagnostic
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports')
+          for name in ['positive','negative','guarded','unguarded']:
+              r=json.loads((p/name/'report.json').read_text())
+              assert r['target']=='arm64-apple-ios13.0' and r['deployment_target']=='13.0' and r['minimum_os']=='13.0.0' and r['strict_availability'] is True,r
+              assert r['toolchain']['compiler_minimum_macro']['__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__']==130000,r
+          g=json.loads((p/'guarded/report.json').read_text())['sources'][0]
+          assert g['status']=='verified' and g['macho']['minimum_os']=='13.0.0' and g['macho']['platform_number']==2,g
+          u=json.loads((p/'unguarded/report.json').read_text())['sources'][0]
+          assert u['status']=='compile_error',u
+          assert 'unguarded-availability' in (p/'unguarded/001.log').read_text()
+          PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: flutter/packages
+          ref: 4e04e1c7bc18b165be7d0e7de8ae69375c854219
+          sparse-checkout: packages/in_app_purchase/in_app_purchase_storekit/darwin
+          path: upstream/storekit
+          persist-credentials: false
+      - name: Original selected StoreKit 1 fallback implementations (compile only)
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          deployment-target: '13.0'
+          strict-availability: 'true'
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: |
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIATransactionCache.m
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIAPRequestHandler.m
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIAPPaymentQueueDelegate.m
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIAObjectTranslator.m
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIAPaymentQueueHandler.m
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/FIAPReceiptManager.m
+          include-dirs: |
+            compat/ios-storekit-public
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc
+            upstream/storekit/packages/in_app_purchase/in_app_purchase_storekit/darwin/in_app_purchase_storekit/Sources/in_app_purchase_storekit_objc/include/in_app_purchase_storekit_objc
+          report-dir: reports/storekit
+      - name: Report actual selected source results
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=pathlib.Path('reports')
+          names=['storekit']
+          summary={}
+          for n in names:
+              r=json.loads((p/n/'report.json').read_text())
+              assert 'error' not in r,r
+              summary[n]={'status':r['status'],'verified':r.get('verified_count'),'requested':r.get('requested_count')}
+          r=json.loads((p/'storekit/report.json').read_text())
+          assert r['deployment_target']=='13.0' and r['strict_availability'] is True,r
+          assert r['requested_count']==6,r
+          for src in r['sources']:
+              if src['status']=='verified':
+                  assert src['macho']['minimum_os']=='13.0.0' and src['macho']['platform_number']==2,src
+          print(json.dumps(summary,indent=2))
+          (p/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+          raise SystemExit(0 if all(r['status']=='passed' for r in summary.values()) else 1)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ios-deployment-target-${{ matrix.target }}-${{ matrix.runner }}
+          path: |
+            reports
+            module-inputs
+          if-no-files-found: warn
+          retention-days: 14
