@@ -160,6 +160,9 @@ try:
         argv += ["-I",str(flutter)]
         if adapter and is_objc:
             argv += ["-I",str(adapter)]
+            prelude = adapter/"prelude.h"
+            if prelude.is_file():
+                argv += ["-include",str(prelude)]
         for d in include_dirs:
             argv+=["-I",str(d)]
         argv+=["-c",str(src),"-o",str(obj)]
