@@ -7,7 +7,9 @@ import signal
 import struct
 import subprocess
 import time
-from config import ENGINE, TARGET, ISIM_VERSION, layout, workspace_path
+from config import (ENGINE, TARGET, TARGET_PLATFORM, IS_MACOS, PLATFORM_LABEL,
+                    MACHO_PLATFORM, MACHO_MINIMUM_OS, MINIMUM_OS, FLUTTER_FRAMEWORK,
+                    ISIM_VERSION, layout, workspace_path)
 
 def sha(path):
     with path.open("rb") as f:
@@ -34,10 +36,10 @@ def macho(path):
             _, _, plat, minos, sdk, tools = struct.unpack_from("<6I", data, offset)
             versions.append((plat,minos))
         offset += sz
-    if versions != [(2,0x000f0000)]:
-        raise ValueError(f"Expected one physical iOS 15.0 LC_BUILD_VERSION, got {versions}")
-    return {"platform":"iOS", "platform_number":2, "cpu":"arm64", "filetype":"MH_OBJECT",
-            "minimum_os":"15.0.0", "sha256":sha(path), "bytes":len(data)}
+    if versions != [(MACHO_PLATFORM,MACHO_MINIMUM_OS)]:
+        raise ValueError(f"Expected one {PLATFORM_LABEL} {MINIMUM_OS} LC_BUILD_VERSION, got {versions}")
+    return {"platform":PLATFORM_LABEL, "platform_number":MACHO_PLATFORM, "cpu":"arm64", "filetype":"MH_OBJECT",
+            "minimum_os":MINIMUM_OS, "sha256":sha(path), "bytes":len(data)}
 
 def cpu_sample():
     v = list(map(int,pathlib.Path("/proc/stat").read_text().splitlines()[0].split()[1:]))
@@ -93,7 +95,7 @@ out.mkdir(parents=True)
 report_file = out / "report.json"
 with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
     f.write("report="+str(report_file.relative_to(workspace))+"\n")
-report = {"scope":"explicit compile-only native source subset", "target":TARGET,
+report = {"scope":"explicit compile-only native source subset", "target":TARGET, "target_platform":TARGET_PLATFORM,
           "toolchain":json.loads((base/"verified.json").read_text()),
           "flutter_header_engine":ENGINE, "flutter_headers_kind":"pinned public source headers",
           "sources":[], "status":"failed"}
@@ -117,8 +119,9 @@ try:
         report["flutter_headers_kind"]="caller-supplied"
         report["flutter_header_engine"]=None
     profile = os.environ.get("CHECK_COMPATIBILITY_PROFILE","none")
-    if profile not in ("none","flutter-umbrella"):
-        raise ValueError("compatibility-profile must be none or flutter-umbrella")
+    allowed_profiles=("none","macos-appkit") if IS_MACOS else ("none","flutter-umbrella")
+    if profile not in allowed_profiles:
+        raise ValueError(f"compatibility-profile for {TARGET_PLATFORM} must be one of {allowed_profiles}")
     report["compatibility_profile"] = profile
     adapter = None
     if profile != "none":
@@ -157,6 +160,8 @@ try:
             argv += ["-fblocks","-Werror=objc-method-access"]
             if arc=="true":
                 argv+=["-fobjc-arc"]
+        # Establish source platform branches before any plugin header is parsed.
+        argv += ["-include","TargetConditionals.h"]
         argv += ["-I",str(flutter)]
         if adapter and is_objc:
             argv += ["-I",str(adapter)]
@@ -176,7 +181,7 @@ try:
         elif rc==0:
             try:
                 record.update(macho=macho(obj),status="verified",object=obj.name)
-                print(f"Verified physical ARM64 iOS Mach-O object: {label}",flush=True)
+                print(f"Verified ARM64 {PLATFORM_LABEL} Mach-O object: {label}",flush=True)
             except (ValueError,struct.error,OSError) as exc:
                 record.update(status="invalid_object",error=str(exc))
         if record["status"]!="verified":

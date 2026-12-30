@@ -8,7 +8,40 @@ ENGINE = "95122026668d749d712dbdb069255e7385e5029f"
 CLANG_REV = "07d67299a15ce03b053736e2d31a668ee0576987"
 ISIM_VERSION = "0.36.0"
 ISIM_SHA = "d8c53a24daa9eddbad0bc8e51efe93d3854c9f2d868f3d7f452102aa34746520"
-TARGET = "arm64-apple-ios15.0"
+TARGET_PLATFORM = os.environ.get("CHECK_PLATFORM", "ios")
+if TARGET_PLATFORM not in ("ios", "macos"):
+    raise ValueError("target-platform must be ios or macos")
+IS_MACOS = TARGET_PLATFORM == "macos"
+TARGET = "arm64-apple-macos11.0" if IS_MACOS else "arm64-apple-ios15.0"
+PLATFORM_LABEL = "macOS" if IS_MACOS else "iOS"
+MACHO_PLATFORM = 1 if IS_MACOS else 2
+MINIMUM_OS = "11.0.0" if IS_MACOS else "15.0.0"
+MACHO_MINIMUM_OS = 0x000b0000 if IS_MACOS else 0x000f0000
+FLUTTER_FRAMEWORK = "FlutterMacOS" if IS_MACOS else "Flutter"
+TARGET_MACROS = {
+    "TARGET_OS_MAC": 1, "TARGET_OS_IPHONE": 0 if IS_MACOS else 1,
+    "TARGET_OS_IOS": 0 if IS_MACOS else 1, "TARGET_OS_OSX": 1 if IS_MACOS else 0,
+    "TARGET_OS_SIMULATOR": 0, "TARGET_IPHONE_SIMULATOR": 0,
+    "TARGET_CPU_ARM64": 1, "TARGET_CPU_X86_64": 0, "TARGET_OS_ISIM": 0,
+}
+# The upstream compatibility SDK is iOS-origin, NOT an Apple macOS SDK.
+# Only known shared framework headers are extracted into its macOS target view.
+MACOS_SHARED_FRAMEWORKS = (
+    "Foundation","CoreFoundation","CoreGraphics","CoreMedia","CoreVideo",
+    "QuartzCore","Metal","AVFoundation","AVFAudio","Photos","ImageIO",
+    "CoreLocation","UniformTypeIdentifiers","Security","SystemConfiguration",
+    "AudioToolbox","CoreAudio","CoreAudioTypes","CoreText","CoreImage","Network","Accelerate",
+)
+MACOS_HEADERS = {
+    "FlutterMacOS.h":"f79332512f8b5e85c6e89e72c674e50a0dc07cb2",
+    "FlutterPluginMacOS.h":"8cc14928e1f8858cfc6bd4c07d0cafa09a7bfbb1",
+    "FlutterViewController.h":"f20aea4125c9a309ee62ad0de2f863271ab5d0c7",
+    "FlutterEngine.h":"306bfceb08b79352f69dd0df54579c0c297b21e4",
+    "FlutterAppDelegate.h":"9390a011655dd21ec90588ff5ba95547a7463eea",
+    "FlutterPlatformViews.h":"2f35b898c3df3fecf499f4e16e47e96a019f8a00",
+    "FlutterAppLifecycleDelegate.h":"85ce96aa65c517aabaeb5309fba73171911c40ff",
+    "FlutterPluginRegistrarMacOS.h":"2516f6ae1a3275d5d86664b7ebc435d812cf015f",
+}
 CLANGS = {
     "x86_64": ("linux-amd64", "6b657ccd9ca05c6b9e4458181ec71f1dbaf7122a5e6df7aaaec381a31ab34bd3"),
     "aarch64": ("linux-arm64", "d9184447ddffff3697036c312e6faf884f27ccb6889475737ee3e6d1e7603861"),
@@ -41,7 +74,7 @@ def layout():
     if platform.system() != "Linux" or platform.machine() not in CLANGS:
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
-    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / ("ios-plugin-check-v1-" + sha[:12] + "-" + ISIM_SHA[:12])
+    base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v2-" + sha[:12] + "-" + ISIM_SHA[:12])
     return base, arch, sha
 
 def workspace_path(raw, exist=True, directory=None):

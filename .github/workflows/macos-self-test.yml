@@ -1,0 +1,74 @@
+name: Actual macOS ARM64 object self-test
+on:
+  push:
+    paths: ['action.yml', 'scripts/config.py', 'scripts/setup.py', 'scripts/compile.py', 'compat/macos-appkit/**', 'fixtures/macos/**', '.github/workflows/macos-self-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile real macOS target and FlutterMacOS registration fixtures
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: |
+            fixtures/macos/target.c
+            fixtures/macos/registration.m
+            fixtures/macos/registration.mm
+          report-dir: macos-reports/fixtures
+      - name: Reject unavailable Objective-C method
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: macos
+          compatibility-profile: macos-appkit
+          sources: fixtures/macos/invalid.m
+          report-dir: macos-reports/negative
+      - name: Reject iOS-only preprocessor expectation under real macOS target
+        id: wrong
+        continue-on-error: true
+        uses: ./
+        with:
+          target-platform: macos
+          sources: fixtures/fixture.c
+          report-dir: macos-reports/wrong-platform
+      - name: Assert actual platform, object headers and negative failures
+        if: always()
+        env:
+          BAD: ${{ steps.bad.outcome }}
+          WRONG: ${{ steps.wrong.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os,json,pathlib
+          def report(name):
+            return json.loads((pathlib.Path('macos-reports')/name/'report.json').read_text())
+          good=report('fixtures')
+          assert good['target']=='arm64-apple-macos11.0',good
+          assert good['toolchain']['target_macros']['TARGET_OS_OSX']==1
+          assert good['toolchain']['target_macros']['TARGET_OS_IOS']==0
+          assert good['verified_count']==3 and good['status']=='passed',good
+          for r in good['sources']:
+            assert r['macho']['platform_number']==1 and r['macho']['cpu']=='arm64' and r['macho']['minimum_os']=='11.0.0'
+          assert os.environ['BAD']=='failure' and report('negative')['sources'][0]['status']=='compile_error'
+          assert os.environ['WRONG']=='failure' and report('wrong-platform')['sources'][0]['status']=='compile_error'
+          print('MACOS PLATFORM=1, ARM64, NEGATIVE AND CROSS-TARGET ASSERTIONS PASSED')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: macos-target-tests-${{ matrix.runner }}
+          path: macos-reports
+          if-no-files-found: warn
+          retention-days: 14

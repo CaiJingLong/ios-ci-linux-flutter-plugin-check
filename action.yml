@@ -1,6 +1,10 @@
-name: Linux Flutter iPhoneOS native compile subset
-description: Experimental real ARM64 iPhoneOS object checks using verified public compatibility headers, not an Xcode build
+name: Linux Flutter Apple native compile subset
+description: Experimental ARM64 iPhoneOS or macOS object checks against public compatibility headers, not an Xcode build
 inputs:
+  target-platform:
+    description: Physical target platform (ios or macos); default ios
+    required: false
+    default: ios
   sources:
     description: Newline-delimited workspace-relative .c/.cc/.cpp/.cxx/.m/.mm source paths. Swift and unknown inputs fail.
     required: true
@@ -13,11 +17,11 @@ inputs:
     required: false
     default: ios-plugin-report
   flutter-headers:
-    description: Workspace-relative include root containing Flutter/ headers (empty uses pinned Flutter 3.50.3 public headers)
+    description: Workspace-relative include root containing Flutter/ (iOS) or FlutterMacOS/ (macOS) headers; default pinned Flutter public source headers
     required: false
     default: ""
   compatibility-profile:
-    description: Optional compile-only public declaration adapter (none or flutter-umbrella)
+    description: Optional compile-only public declaration adapter (none, flutter-umbrella for iOS, or macos-appkit for macOS)
     required: false
     default: none
   timeout-seconds:
@@ -39,6 +43,7 @@ runs:
       shell: bash
       env:
         ACTION_DIR: ${{ github.action_path }}
+        CHECK_PLATFORM: ${{ inputs.target-platform }}
         USER_FLUTTER_HEADERS: ${{ inputs.flutter-headers }}
       run: python3 -u "$ACTION_DIR/scripts/setup.py"
     - name: Compile selected sources and verify device Mach-O
@@ -46,6 +51,7 @@ runs:
       shell: bash
       env:
         ACTION_DIR: ${{ github.action_path }}
+        CHECK_PLATFORM: ${{ inputs.target-platform }}
         CHECK_SOURCES: ${{ inputs.sources }}
         CHECK_INCLUDE_DIRS: ${{ inputs.include-dirs }}
         CHECK_REPORT_DIR: ${{ inputs.report-dir }}

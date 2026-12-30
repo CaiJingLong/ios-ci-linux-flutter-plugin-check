@@ -1,7 +1,7 @@
 name: ff_native_screenshot integration-header compatibility probe
 on:
   push:
-    paths: ['.github/workflows/native-plugin-probe.yml', 'compat/**', 'fixtures/profile/**']
+    paths: ['.github/workflows/native-plugin-probe.yml', 'compat/flutter-umbrella/**', 'fixtures/profile/**']
   workflow_dispatch:
 permissions:
   contents: read

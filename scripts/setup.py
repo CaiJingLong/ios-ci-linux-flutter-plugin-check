@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import tempfile
 from config import (CLANG_REV, COMMON_HEADERS, ENGINE, IOS_HEADERS, ISIM_SHA,
-                    ISIM_VERSION, TARGET, layout, workspace_path)
+                    ISIM_VERSION, TARGET, TARGET_PLATFORM, TARGET_MACROS, IS_MACOS,
+                    MACOS_SHARED_FRAMEWORKS, MACOS_HEADERS, FLUTTER_FRAMEWORK,
+                    layout, workspace_path)
 
 def run(argv, timeout=320):
     subprocess.run(argv, check=True, timeout=timeout)
@@ -31,7 +33,7 @@ def require_digest(path, digest):
 base, platform_name, clang_sha = layout()
 stamp = base / "verified.json"
 if not stamp.is_file():
-    temp = pathlib.Path(tempfile.mkdtemp(prefix="ios-plugin-toolchain-", dir=base.parent))
+    temp = pathlib.Path(tempfile.mkdtemp(prefix=TARGET_PLATFORM+"-plugin-toolchain-", dir=base.parent))
     try:
         clang_zip = temp / "clang.zip"
         isim_tar = temp / "isim.tar.gz"
@@ -46,16 +48,28 @@ if not stamp.is_file():
         require_digest(isim_tar, ISIM_SHA)
         # The upstream public compatibility SDK is not an iPhoneOS SDK.
         # Extract ONLY headers, never executable tools or OS implementation files.
+        frameworks = None
+        patterns = ["*/sdk/usr/include/*"]
+        if IS_MACOS:
+            archive_listing = subprocess.check_output(["tar","-tzf",str(isim_tar)],
+                                                      text=True, timeout=120)
+            frameworks = [n for n in MACOS_SHARED_FRAMEWORKS
+                          if "/"+n+".framework/Headers/" in archive_listing]
+            if "Foundation" not in frameworks:
+                raise ValueError("Public shared Foundation headers absent")
+            patterns += ["*/sdk/System/Library/Frameworks/"+n+".framework/Headers/*"
+                         for n in frameworks]
+            print("macOS target shared public header view:", frameworks, flush=True)
+        else:
+            patterns += ["*/sdk/System/Library/Frameworks/*/Headers/*"]
         run(["tar", "-xzf", str(isim_tar), "--no-same-owner", "--no-same-permissions",
-             "-C", str(temp), "--wildcards", "*/sdk/usr/include/*",
-             "*/sdk/System/Library/Frameworks/*/Headers/*"], 180)
+             "-C", str(temp), "--wildcards", *patterns], 180)
         isim_tar.unlink()
         sdk = temp / isim_name / "sdk"
         header = sdk / "usr/include/TargetConditionals.h"
         original = header.read_text()
         text = original
-        for name, v in [("TARGET_OS_SIMULATOR",0), ("TARGET_IPHONE_SIMULATOR",0),
-                        ("TARGET_CPU_ARM64",1), ("TARGET_CPU_X86_64",0), ("TARGET_OS_ISIM",0)]:
+        for name, v in TARGET_MACROS.items():
             text, n = re.subn(r"(?m)^#define "+name+r" [01]$", f"#define {name} {v}", text)
             if n != 1:
                 raise ValueError(f"Unexpected compatibility header definition for {name}")
@@ -66,12 +80,13 @@ if not stamp.is_file():
         macros = subprocess.check_output([str(clang), "-target", TARGET, "-isysroot", str(sdk),
                                           "-x", "c", "-include", "TargetConditionals.h",
                                           "-dM", "-E", "/dev/null"], text=True, timeout=20)
-        for name, value in (("TARGET_OS_SIMULATOR","0"),("TARGET_IPHONE_SIMULATOR","0"),
-                            ("TARGET_CPU_ARM64","1"),("TARGET_CPU_X86_64","0"),("TARGET_OS_ISIM","0")):
-            if not re.search(r"(?m)^#define "+name+r" "+value+r"$", macros):
+        for name, value in TARGET_MACROS.items():
+            if not re.search(r"(?m)^#define "+name+r" "+str(value)+r"$", macros):
                 raise ValueError(f"Preprocessor target macro verification failed: {name}")
         (temp / "verified.json").write_text(json.dumps({
-            "target":TARGET,"host":platform_name,"clang_revision":CLANG_REV,
+            "target":TARGET,"target_platform":TARGET_PLATFORM,"target_macros":TARGET_MACROS,
+            "compatibility_sdk_origin":"public isim iOS-origin headers, not Apple SDK",
+            "shared_framework_headers":frameworks,"host":platform_name,"clang_revision":CLANG_REV,
             "clang_archive_sha256":clang_sha,"isim_version":ISIM_VERSION,
             "isim_archive_sha256":ISIM_SHA, "target_conditionals_before_sha256":original_sum,
             "target_conditionals_after_sha256":sha256(header)}, indent=2)+"\n")
@@ -85,10 +100,10 @@ else:
 raw_headers = os.environ.get("USER_FLUTTER_HEADERS", "")
 if raw_headers:
     path = workspace_path(raw_headers, directory=True)
-    if not (path / "Flutter").is_dir():
-        raise ValueError("Custom include root must contain a Flutter directory")
+    if not (path / FLUTTER_FRAMEWORK).is_dir():
+        raise ValueError(f"Custom include root must contain a {FLUTTER_FRAMEWORK} directory")
 else:
-    dest = base / "public-flutter-headers" / ENGINE / "Flutter"
+    dest = base / "public-flutter-headers" / ENGINE / FLUTTER_FRAMEWORK
     dest.mkdir(parents=True, exist_ok=True)
     def install_header(entry):
         group, name, digest = entry
@@ -105,9 +120,9 @@ else:
             raise ValueError(f"Public Flutter header blob mismatch: {name}")
         tmp.replace(path)
     entries = [(group, name, sha) for group, headers in
-               (("ios",IOS_HEADERS),("common",COMMON_HEADERS)) for name,sha in headers.items()]
+               ((TARGET_PLATFORM,MACOS_HEADERS if IS_MACOS else IOS_HEADERS),("common",COMMON_HEADERS)) for name,sha in headers.items()]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(install_header, entries))
     print(f"Verified {len(entries)} actual public Flutter headers at {ENGINE}", flush=True)
-print("Toolchain and header preparation complete; no Apple SDK or OS implementation was installed.",
+print(f"{TARGET}: Toolchain and header preparation complete; no Apple SDK or OS implementation was installed.",
       flush=True)

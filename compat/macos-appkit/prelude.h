@@ -1,0 +1,4 @@
+#ifndef IOS_PLUGIN_CHECK_NARROW_MACOS_PRELUDE_H_
+#define IOS_PLUGIN_CHECK_NARROW_MACOS_PRELUDE_H_
+#import <CoreVideo/CVPixelBuffer.h>
+#endif
