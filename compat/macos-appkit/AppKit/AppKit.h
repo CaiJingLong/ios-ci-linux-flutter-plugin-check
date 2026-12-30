@@ -41,6 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)applicationWillTerminate:(NSNotification *)notification;
 @end
 NS_ASSUME_NONNULL_END
+#import <AppKit/PublicText.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSBitmapImageRep.h>
 #endif
