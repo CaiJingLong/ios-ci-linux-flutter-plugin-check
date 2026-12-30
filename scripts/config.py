@@ -12,11 +12,23 @@ TARGET_PLATFORM = os.environ.get("CHECK_PLATFORM", "ios")
 if TARGET_PLATFORM not in ("ios", "macos"):
     raise ValueError("target-platform must be ios or macos")
 IS_MACOS = TARGET_PLATFORM == "macos"
-TARGET = "arm64-apple-macos11.0" if IS_MACOS else "arm64-apple-ios15.0"
+DEFAULT_DEPLOYMENT_TARGET = "11.0" if IS_MACOS else "15.0"
+DEPLOYMENT_TARGET = os.environ.get("CHECK_DEPLOYMENT_TARGET", "") or DEFAULT_DEPLOYMENT_TARGET
+# Canonical version only: no shell fragments, leading zeros, whitespace, patches
+# or impossible ARM64 macOS deployment versions. This is an experimental
+# compiler target range, not a list of supported SDK or OS releases.
+if not re.fullmatch(r"(?:[1-9][0-9])\.(?:[0-9])", DEPLOYMENT_TARGET):
+    raise ValueError("deployment-target must use canonical major.minor (e.g. 13.0)")
+major, minor = map(int, DEPLOYMENT_TARGET.split("."))
+if IS_MACOS and DEPLOYMENT_TARGET != "11.0":
+    raise ValueError("ARM64 macOS deployment target is fixed at 11.0")
+if not IS_MACOS and not (13 <= major <= 27):
+    raise ValueError("experimental iOS deployment target must be between 13.0 and 27.9")
+TARGET = "arm64-apple-" + ("macos" if IS_MACOS else "ios") + DEPLOYMENT_TARGET
 PLATFORM_LABEL = "macOS" if IS_MACOS else "iOS"
 MACHO_PLATFORM = 1 if IS_MACOS else 2
-MINIMUM_OS = "11.0.0" if IS_MACOS else "15.0.0"
-MACHO_MINIMUM_OS = 0x000b0000 if IS_MACOS else 0x000f0000
+MINIMUM_OS = DEPLOYMENT_TARGET + ".0"
+MACHO_MINIMUM_OS = (major << 16) | (minor << 8)
 FLUTTER_FRAMEWORK = "FlutterMacOS" if IS_MACOS else "Flutter"
 TARGET_MACROS = {
     "TARGET_OS_MAC": 1, "TARGET_OS_IPHONE": 0 if IS_MACOS else 1,
@@ -75,6 +87,8 @@ def layout():
         raise ValueError("Linux x86_64 / aarch64 runner required")
     arch, sha = CLANGS[platform.machine()]
     base = pathlib.Path(os.environ["RUNNER_TEMP"]) / (TARGET_PLATFORM + "-plugin-check-v5-" + sha[:12] + "-" + ISIM_SHA[:12])
+    if DEPLOYMENT_TARGET != DEFAULT_DEPLOYMENT_TARGET:
+        base = base.with_name(base.name + "-min" + DEPLOYMENT_TARGET)
     return base, arch, sha
 
 def workspace_path(raw, exist=True, directory=None):
