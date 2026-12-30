@@ -40,8 +40,18 @@ jobs:
           # Copy the upstream SPM public headers, dereferencing its tracked symlinks.
           cp -L crop-upstream/Objective-C/TOCropViewController/include/*.h crop-public/TOCropViewController/
           ls -l crop-public/TOCropViewController
+          # Apple documents this exact existing public initializer:
+          # https://developer.apple.com/documentation/foundation/bundle/init%28url%3A%29-3n9rf?language=objc
+          # Declare only the missing public API for this isolated module probe; no implementation.
+          cat > crop-public/NSBundleSupplement.h <<'EOF'
+          #import <Foundation/Foundation.h>
+          @interface NSBundle (LinuxCompileCheckPublicInitializer)
+          - (nullable instancetype)initWithURL:(NSURL * _Nonnull)url;
+          @end
+          EOF
           cat > crop-public/module.modulemap <<'MAP'
           module TOCropViewController {
+            header "NSBundleSupplement.h"
             umbrella "TOCropViewController"
             export *
           }
