@@ -33,6 +33,12 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 + (instancetype)playerItemWithAsset:(AVAsset *)asset;
 @end
 @interface AVPlayer : NSObject
+- (CMTime)currentTime;
 + (instancetype)playerWithPlayerItem:(nullable AVPlayerItem *)item;
+@end
+// Public AVPlayerLayer inherits CALayer. This subset is declaration-only.
+#import <QuartzCore/QuartzCore.h>
+@interface AVPlayerLayer : CALayer
++ (instancetype)playerLayerWithPlayer:(AVPlayer *)player;
 @end
 #endif
