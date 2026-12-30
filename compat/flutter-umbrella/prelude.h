@@ -7,6 +7,7 @@
 #import <CoreVideo/CVPixelBuffer.h>
 // Flutter's legacy application-life-cycle methods only reference pointers.
 @class UIUserNotificationSettings, UILocalNotification;
+#import "ServicesSupplement.h"
 #ifndef NS_EXTENSION_UNAVAILABLE_IOS
 // Keep the application-extension availability restriction instead of swallowing it.
 #define NS_EXTENSION_UNAVAILABLE_IOS(reason) \
