@@ -98,6 +98,28 @@ try:
     if cxx_standard not in ("11","14","17","20","23"):
         raise ValueError("cxx-standard must be one of 11, 14, 17, 20, 23")
     report["cxx_standard"] = cxx_standard
+    gn_raw = os.environ.get("CHECK_CXX_FLUTTER_GN_HEADERS", "")
+    gn_headers = None
+    if gn_raw:
+        if TARGET != "arm64-apple-ios15.0":
+            raise ValueError("Experimental exact Flutter GN C++ header profile is measured for ARM64 iPhoneOS 15.0 only")
+        gn_headers = workspace_path(gn_raw,directory=True)
+        manifest=json.loads((gn_headers/"manifest.json").read_text())
+        expected_revs={"libcxx":"bd557f6f764d1e40b62528a13b124ce740624f8f","libcxxabi":"a4dda1589d37a7e4b4f7a81ebad01b1083f2e726"}
+        if manifest["engine"] != ENGINE or manifest["source_revisions"] != expected_revs:
+            raise ValueError("GN public header manifest source revision mismatch")
+        config=gn_headers/"config/__config_site"
+        data=config.read_bytes()
+        blob=hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+        if blob != "f5696925ff8a0b82b82b9ada99bf3c9009cef7bb" or sha(config)!=manifest["config_sha256"]:
+            raise ValueError("Exact pinned public Flutter GN config mismatch")
+        if any(p.is_symlink() for p in gn_headers.rglob("*")):
+            raise ValueError("Symlinks are not accepted in staged GN public header inputs")
+        actual_files={str(p.relative_to(gn_headers)):sha(p) for p in gn_headers.rglob("*") if p.is_file() and p != gn_headers/"manifest.json"}
+        if actual_files!=manifest["files"] or "libcxx/include/vector" not in actual_files or "libcxxabi/include/cxxabi.h" not in actual_files:
+            raise ValueError("Staged GN public header file manifest mismatch")
+        report["experimental_flutter_gn_cxx_headers"]={"path":gn_raw,"manifest_sha256":sha(gn_headers/"manifest.json"),"config_git_blob":blob,"source_revisions":expected_revs,"abi_namespace":"__fl","vendor_libcxx_availability_annotations":False,"scope":"Flutter private ABI header compile-only, not Apple system libc++ compatibility"}
+        print("Using exact public Flutter GN private __fl C++ header configuration; no Apple SDK or link/runtime proof.",flush=True)
     timeout = int(os.environ["CHECK_TIMEOUT"])
     if not 1<=timeout<=600:
         raise ValueError("timeout-seconds must be between 1 and 600")
@@ -150,6 +172,8 @@ try:
             # Never draw standard C++ headers from the Linux host. Supply valid
             # target headers via explicit include directories if the source needs them.
             argv += ["-nostdinc++"]
+            if gn_headers:
+                argv += ["-D_LIBCPP_DISABLE_AVAILABILITY=1","-fvisibility=hidden","-I",str(gn_headers/"config"),"-I",str(gn_headers/"libcxx/include"),"-I",str(gn_headers/"libcxxabi/include")]
         else:
             argv += ["-Werror=implicit-function-declaration"]
         if is_objc:
