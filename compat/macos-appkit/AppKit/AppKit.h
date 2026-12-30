@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Do not provide guessed ivars, methods, runtime or binary implementation.
 @interface NSResponder : NSObject
 @end
+// Actual public NSView superclass; narrow type declaration, no view methods.
+@interface NSView : NSResponder
+@end
 @interface NSViewController : NSResponder
 @property(strong) NSView *view;
 @end
