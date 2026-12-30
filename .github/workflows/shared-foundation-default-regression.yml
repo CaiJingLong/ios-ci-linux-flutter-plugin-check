@@ -1,0 +1,98 @@
+name: Default target shared Foundation and real Flutter module regression
+on:
+  push:
+    paths: ['.github/workflows/shared-foundation-default-regression.yml', 'compat/shared-public/**', 'compat/flutter-umbrella/FoundationSupplement.h', 'compat/macos-appkit/**', 'scripts/config.py', 'scripts/compile.py', 'action.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare actual profile-aware module maps
+        env:
+          CHECK_PLATFORM: ${{ matrix.target }}
+        run: |
+          python3 -u scripts/setup.py
+          python3 -u scripts/survey-modules.py
+          mkdir -p module-fixtures
+          cat > module-fixtures/valid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          @interface AsyncImportProbe : NSObject
+          - (void)runWithCompletion:(void (^)(void))completion NS_SWIFT_DISABLE_ASYNC;
+          @end
+          id<FlutterMessageCodec> codec(void) { return [FlutterStandardMessageCodec sharedInstance]; }
+          EOF
+          cat > module-fixtures/invalid.m <<'EOF'
+          #include <TargetConditionals.h>
+          #if TARGET_OS_OSX
+          @import FlutterMacOS;
+          #else
+          @import Flutter;
+          #endif
+          void broken(void) { [FlutterStandardMessageCodec notARealCodecMethod]; }
+          EOF
+      - name: Genuine imported Flutter module positive fixture
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/valid.m
+          report-dir: reports/positive
+      - name: Reject nonexistent Flutter codec method through genuine imported module
+        uses: ./
+        continue-on-error: true
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          module-maps: module-inputs/apple-survey.modulemap
+          sources: module-fixtures/invalid.m
+          report-dir: reports/negative
+      - name: Assert real compiler error
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path('reports/negative')
+          assert json.loads((p/'report.json').read_text())['sources'][0]['status']=='compile_error'
+          assert 'notARealCodecMethod' in (p/'001.log').read_text()
+          PY
+      - name: Assert unchanged default targets and strict mode opt-in
+        env:
+          TARGET_PLATFORM: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import json,os,pathlib
+          r=json.loads(pathlib.Path('reports/positive/report.json').read_text())
+          mac=os.environ['TARGET_PLATFORM']=='macos'
+          expected='11.0' if mac else '15.0'
+          assert r['deployment_target']==expected and r['strict_availability'] is False,r
+          source=r['sources'][0]
+          assert source['status']=='verified' and source['macho']['minimum_os']==expected+'.0',source
+          assert source['macho']['platform_number']==(1 if mac else 2),source
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: default-foundation-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
