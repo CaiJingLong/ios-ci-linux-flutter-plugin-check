@@ -1,0 +1,53 @@
+name: Actual native CoreLocation and geolocation plugin coverage
+on:
+  push:
+    paths: ['.github/workflows/geolocator-survey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    name: ${{ matrix.target }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04}
+          - {target: ios, profile: flutter-umbrella, runner: ubuntu-24.04-arm}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04}
+          - {target: macos, profile: macos-appkit, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Baseflow/flutter-geolocator
+          ref: 5eab910b8109741db77ba21d1e0cabae7efe7ba5
+          sparse-checkout: geolocator_apple/darwin
+          path: upstream/geolocator
+          persist-credentials: false
+      - name: Five selected original native registration and CoreLocation handler translation units
+        uses: ./
+        with:
+          target-platform: ${{ matrix.target }}
+          compatibility-profile: ${{ matrix.profile }}
+          sources: |
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/GeolocatorPlugin.m
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/Handlers/PermissionHandler.m
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/Handlers/GeolocationHandler.m
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/Handlers/LocationAccuracyHandler.m
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/Handlers/LocationServiceStreamHandler.m
+          include-dirs: |
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple
+            upstream/geolocator/geolocator_apple/darwin/geolocator_apple/Sources/geolocator_apple/include/geolocator_apple
+          report-dir: reports/geolocator
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: geolocator-${{ matrix.target }}-${{ matrix.runner }}
+          path: reports
+          if-no-files-found: warn
+          retention-days: 14
